@@ -1,7 +1,7 @@
 // 離線：全部檔案先抓齊才算裝好；之後一律從 iPad 上讀。
 // 版本號由 tools/stamp.js 依內容產生，內容有變才會更新。
-const VERSION = '3045269b8f';
-const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'js/main.js', 'js/fields.js', 'js/model.js', 'js/db.js', 'js/zip.js', 'js/backup.js', 'js/images.js'];
+const VERSION = 'cb0276e553';
+const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'js/main.js', 'js/fields.js', 'js/model.js', 'js/db.js', 'js/zip.js', 'js/backup.js', 'js/images.js', 'js/merge.js', 'js/report.js', 'js/xlsx.js'];
 const CACHE = `vfx-log-${VERSION}`;
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('vfx-log-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

@@ -49,12 +49,18 @@ export function lasso(strokes, loop, near) {
   if (Math.max(x1 - x0, y1 - y0) < near) { for (let i = strokes.length - 1; i >= 0; i--) if (strokes[i].pts.some((p, k, l) => segDist(loop[0], l[Math.max(0, k - 1)], p) <= near)) return [i]; return []; }
   return strokes.map((s, i) => (s.pts.filter(p => inside(p, loop)).length * 2 >= s.pts.length ? i : -1)).filter(i => i >= 0);
 }
-export function annotator(canvas, img, onChange, saved = [], size0 = null, onSelect = () => {}) {
-  const W = img ? img.naturalWidth : size0?.w || 2048, H = img ? img.naturalHeight : size0?.h || 1536, U = Math.max(W, H);
+// 把筆畫畫成圖（備份、Excel 用）
+export function inkCanvas(ink) { const cv = document.createElement('canvas'); annotator(cv, null, () => {}, ink.strokes, ink); return cv; }
+// 筆畫存檔前去掉太密的點，檔案才不會一直變大
+const thin = pts => { const out = []; for (const p of pts) { const l = out[out.length - 1]; if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) >= 1.2) out.push(p); } const z = pts[pts.length - 1]; if (out[out.length - 1] !== z) out.push(z); return out.map(p => p.map(n => Math.round(n * 10) / 10)); };
+export const MAXH = 6000;
+// opt.inline：場記表裡的手寫區。只有筆（和滑鼠）能寫，手指留給捲動；寫到底會自己變長。
+export function annotator(canvas, img, onChange, saved = [], size0 = null, onSelect = () => {}, opt = {}) {
+  const W = img ? img.naturalWidth : size0?.w || 2048; let H = img ? img.naturalHeight : size0?.h || 1536; const U = opt.inline || opt.byW ? W : Math.max(W, H);
   canvas.width = W; canvas.height = H;
   const c = canvas.getContext('2d'), hist = [];
-  let strokes = [...saved], cur = null, pen = false, color = img ? '#ff3b30' : '#111111', size = 1, tool = 'pen', sel = [];
-  const draw = s => {
+  let strokes = [...saved], cur = null, under = null, underOf = null, told = false, pen = false, color = opt.color || (img ? '#ff3b30' : '#111111'), size = 1, tool = opt.tool || 'pen', sel = [];
+  const draw = (s, c = canvas.getContext('2d')) => {
     c.strokeStyle = c.fillStyle = s.color; c.lineCap = c.lineJoin = 'round'; c.lineWidth = s.w;
     const p = s.pts;
     if (p.length === 1) { c.beginPath(); c.arc(p[0][0], p[0][1], s.w / 2, 0, 7); c.fill(); return; }
@@ -64,9 +70,16 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
   };
   const selBox = () => { const [a, b, d, e] = box(sel.map(i => strokes[i])), m = U * 0.012; return [a - m, b - m, d + m, e + m]; };
   const dash = path => { for (const [k, off] of [['#fff', 0], ['#0a6cff', U * 0.006]]) { c.strokeStyle = k; c.lineWidth = U * 0.0016; c.setLineDash([U * 0.006, U * 0.006]); c.lineDashOffset = off; c.beginPath(); path(); c.stroke(); } c.setLineDash([]); };
+  const paper = x => { if (img) x.drawImage(img, 0, 0, W, H); else { x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); } };
+  // 寫字時底下的筆畫不變：先畫成一張放著，每次移動只疊上正在寫的這一筆，字多了也不會變慢
+  const rest = () => {
+    const moving = cur?.mode === 'move', key = moving ? cur.before : strokes;
+    if (!under) under = document.createElement('canvas');
+    if (underOf?.key !== key || underOf.moving !== moving || under.height !== H || under.width !== W) { under.width = W; under.height = H; const x = under.getContext('2d'); paper(x); (moving ? key.filter((s, i) => !sel.includes(i)) : key).forEach(s => draw(s, x)); underOf = { key, moving }; }
+    c.drawImage(under, 0, 0); if (moving) sel.forEach(i => draw(strokes[i]));
+  };
   const all = (marks = true) => {
-    if (img) c.drawImage(img, 0, 0, W, H); else { c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); }
-    strokes.forEach(draw);
+    if (cur && cur.mode !== 'erase') rest(); else { paper(c); strokes.forEach(s => draw(s)); }
     if (cur?.mode === 'pen') draw(cur);
     if (!marks) return;
     if (cur?.mode === 'loop') dash(() => cur.pts.forEach((p, i) => (i ? c.lineTo(...p) : c.moveTo(...p))));
@@ -86,12 +99,17 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
     }
     return { ...g, mode: 'pen', color, w: U * 0.0035 * size, pts: [p] };
   };
+  // 筆畫存成小數一位；沒變的筆畫一直用同一份，不重複佔記憶體
+  const norm = new WeakMap(), tidy = s => { let r = norm.get(s); if (!r) { r = { color: s.color, w: s.w, pts: s.pts.map(p => p.map(n => Math.round(n * 10) / 10)) }; norm.set(s, r); norm.set(r, r); } return r; };
+  const grow = low => { if (!(opt.inline || opt.grow) || low <= H - 110) return; const h = Math.min(MAXH, Math.ceil(low + 300)); if (h > H) { H = h; canvas.height = H; } else if (H >= MAXH && !told) { told = true; opt.onFull?.(); } };
+  const put = g => { strokes = [...strokes, { color: g.color, w: g.w, pts: thin(g.pts) }]; };
   const step = p => {
     if (cur.mode === 'erase') { strokes = rub(strokes, cur.last, p, eraser); cur.last = p; }
     else if (cur.mode === 'move') { const x = p[0] - cur.from[0], y = p[1] - cur.from[1]; strokes = cur.before.map((s, i) => (sel.includes(i) ? { ...s, pts: s.pts.map(q => [q[0] + x, q[1] + y]) } : s)); }
     else cur.pts.push(p);
   };
   canvas.addEventListener('pointerdown', e => {
+    if (opt.inline && e.pointerType === 'touch') return;
     if (e.pointerType === 'pen' && !pen) { pen = true; if (cur) { strokes = cur.before; cur = null; } }
     if (cur || (pen && e.pointerType === 'touch')) return;
     e.preventDefault();
@@ -107,7 +125,7 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
   const end = e => {
     if (!cur || e.pointerId !== cur.id) return;
     const g = cur; cur = null;
-    if (g.mode === 'pen') strokes = [...strokes, { color: g.color, w: g.w, pts: g.pts }];
+    if (g.mode === 'pen') { put(g); grow(box([g])[3]); } else if (g.mode === 'move') grow(box(strokes)[3]);
     if (g.mode === 'loop') pick(lasso(strokes, g.pts, U * 0.012));
     all(); if (strokes !== g.before) done(g.before);
   };
@@ -118,8 +136,11 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
     color(v) { if (sel.length) { const b = strokes; strokes = b.map((s, i) => (sel.includes(i) ? { ...s, color: v } : s)); all(); done(b); return true; } color = v; return false; },
     size: v => { size = v; }, tool(v) { tool = v; pick([]); all(); },
     removeSel() { const b = strokes; strokes = b.filter((s, i) => !sel.includes(i)); pick([]); all(); done(b); },
-    undo() { pick([]); strokes = hist.pop() || strokes.slice(0, -1); all(); onChange(strokes.length); },
-    flat() { pick([]); all(false); }, count: () => strokes.length,
-    strokes: () => strokes.map(({ color: k, w, pts }) => ({ color: k, w, pts: pts.map(p => p.map(n => Math.round(n * 10) / 10)) })),
+    undo() { if (!hist.length) return; pick([]); strokes = hist.pop(); all(); onChange(strokes.length); },
+    flat() { pick([]); all(false); }, count: () => strokes.length, busy: () => !!cur, height: () => H,
+    // 筆還沒放開就換頁：這一筆照樣存起來
+    finish() { if (!cur) return; const g = cur; cur = null; if (g.mode === 'pen') put(g); if (strokes !== g.before) done(g.before); },
+    free() { if (under) under.width = under.height = 0; under = underOf = null; },
+    strokes: () => strokes.map(tidy),
   };
 }

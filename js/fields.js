@@ -1,7 +1,7 @@
 // 欄位定義：唯一來源。介面、缺漏檢查、備份、之後的 Excel 和手寫辨識都讀這一份。
 // need: 'must' 必填（紙本紅色）／'opt' 選填（紙本綠色，或只在資料庫有的欄位）
 // src:  '紙本' 紙本場記表有、'資料庫' 〈特效場記表要記什麼〉有
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // 每台攝影機各一份。keep:true 表示開新鏡頭時沿用上一顆；sync:true 表示同場多機預設一起改。
 export const CAM_FIELDS = [
@@ -24,8 +24,10 @@ export const CAM_FIELDS = [
   { id: 'board', label: '分鏡鏡號（這台機）', short: '分鏡', type: 'shotno', need: 'opt', group: 'id', src: '紙本', hint: '這台機拍的是別的分鏡時才填，例如 A 機拍 9、B 機拍 6。' },
 ];
 
-// 鏡頭層：一顆鏡頭填一次。
+// 場記表。id 在 CARD 裡的一張填一次；其他的（CG、備註、景別、量測…）每台機各一份，互不連動（使用者 2026-12-26 指定）。
+export const CARD = ['story', 'ep', 'scene', 'shotNo', 'date', 'recorder'];
 export const SHOT_FIELDS = [
+  { id: 'story', label: '劇中內容', type: 'text', need: 'opt', group: 'id', src: '使用者指定' },
   { id: 'ep', label: '集', type: 'shotno', need: 'opt', group: 'id', src: '紙本' },
   { id: 'scene', label: '場次', type: 'shotno', need: 'must', group: 'id', src: '紙本＋資料庫' },
   { id: 'shotNo', label: '鏡號', type: 'shotno', need: 'must', group: 'id', src: '紙本＋資料庫' },
@@ -51,7 +53,11 @@ export const SHOT_FIELDS = [
   { id: 'remark', label: '備註', type: 'note', need: 'opt', group: 'ref', src: '紙本' },
 ];
 
-// 圖片分類，掛在鏡頭層。
+export const INFO_FIELDS = SHOT_FIELDS.filter(f => !CARD.includes(f.id));
+// CG 內容這一組，可以整組照抄另一台機。
+export const CG_FIELDS = ['fxType', 'fxWhat', 'fxKeep', 'fxSwap', 'fxAdd', 'fxHard'];
+
+// 圖片分類，掛在鏡頭層。照片可以另外標是哪台機的（p.cam），沒標就是共用。
 export const PHOTO_KINDS = [
   { id: 'frame', label: '畫面' },
   { id: 'site', label: '現場' },

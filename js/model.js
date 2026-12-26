@@ -1,5 +1,5 @@
 // 資料規則：純函式，不碰畫面和儲存，方便測試。
-import { CAM_FIELDS, SHOT_FIELDS, SCHEMA_VERSION, UNKNOWN, camField, TAKE_KINDS, PRESET } from './fields.js';
+import { CAM_FIELDS, SHOT_FIELDS, INFO_FIELDS, CARD, SCHEMA_VERSION, UNKNOWN, camField, TAKE_KINDS, PRESET } from './fields.js';
 
 export const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID()
   : 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
@@ -22,7 +22,26 @@ export const boardLabel = (s, cam) => `${filled(s.ep) ? `EP${pad(s.ep, 2)}_` : '
 export function newCam(name, from) {
   const base = {};
   if (from) for (const f of CAM_FIELDS) if (f.keep && filled(from.base[f.id])) base[f.id] = clone(from.base[f.id]);
-  return { name, on: true, base, diff: {}, ...(from?.at ? { at: { ...from.at } } : {}) };
+  return { name, on: true, base, diff: {}, info: keepInfo(from), ...(from?.at ? { at: { ...from.at } } : {}) };
+}
+// 每台機自己的內容。內外、時段、劇中地、組別先帶一樣的，之後各改各的；CG、備註、景別留空，不連動。
+const keepInfo = from => Object.fromEntries(INFO_FIELDS.filter(f => f.keep && filled(from?.info?.[f.id])).map(f => [f.id, clone(from.info[f.id])]));
+
+// ---- 舊資料升級 ----
+// 第 1、2 版：CG、備註等整張共用一份（shot.fields），資料夾用「集」。讀進來時每台機各給一份，劇中內容先用原本的集數。
+// 只在記憶體裡換，原本存的不動，等那張真的有修改才寫回去；同一份資料換幾次結果都一樣。
+export function upShot(s) {
+  if (!s || s.schema >= 3) return s;
+  const old = s.fields || {};
+  for (const c of s.cams) c.info = { ...clone(old), ...(c.info || {}) };
+  s.fields = {}; s.story ??= epLabel(s.ep); s.schema = 3;
+  return s;
+}
+export function upDoc(d) { if (d && d.story === undefined) { d.story = epLabel(d.ep); delete d.ep; } return d; }
+export function upSnap(x) {
+  if (x.shot) upShot(x.shot);
+  if (x.doc) upDoc(x.doc);
+  return x;
 }
 
 // 專案基本設定 cfg：{ cams: [{ name, model, res, at: { model, res } }] }。
@@ -45,7 +64,7 @@ export function applyPreset(cam, cfg) {
 export function addedCam(name, from, cfg) {
   const eff = effective(from), base = {}, of = n => cfg?.cams.find(c => c.name === n) || {}, mine = of(name), his = of(from.name);
   for (const f of CAM_FIELDS) if (f.sync && filled(eff[f.id])) base[f.id] = clone(eff[f.id]);
-  const n = { ...newCam(name), base };
+  const n = { ...newCam(name), base, info: keepInfo(from) };
   for (const k of PRESET) if (filled(mine[k])) {
     const follow = filled(base[k]) && his[k] === mine[k] && (from.at?.[k] || 0) > Math.max(his.at?.[k] || 0, mine.at?.[k] || 0);
     if (!follow) base[k] = mine[k];
@@ -55,10 +74,9 @@ export function addedCam(name, from, cfg) {
 }
 
 // 開新鏡頭。prev：上一顆。samePos：機位和鏡頭都沒動，全部沿用。
-export function newShot({ project, ep = '', scene = '', shotNo = '', date = localDate(), recorder = '', device = '', prev = null, samePos = false, cfg = null }) {
+export function newShot({ project, story = '', ep = '', scene = '', shotNo = '', date = localDate(), recorder = '', device = '', prev = null, samePos = false, cfg = null }) {
   const now = Date.now();
-  const s = { id: uid(), schema: SCHEMA_VERSION, project, date, ep, scene, shotNo, recorder, device, fields: {}, cams: [], photos: [], createdAt: now, updatedAt: now, deletedAt: null };
-  if (prev) for (const f of SHOT_FIELDS) if (f.keep && filled(prev.fields[f.id])) s.fields[f.id] = clone(prev.fields[f.id]);
+  const s = { id: uid(), schema: SCHEMA_VERSION, project, story, date, ep, scene, shotNo, recorder, device, fields: {}, cams: [], photos: [], createdAt: now, updatedAt: now, deletedAt: null };
   if (prev?.cams.length) {
     // 上一顆已經停用的機器不帶過來，要用再加
     s.cams = (prev.cams.some(c => c.on) ? prev.cams.filter(c => c.on) : prev.cams).map(c => {
@@ -199,15 +217,18 @@ export function setCamFields(shot, camNames, fieldId, value, scope, takes) {
   for (const n of camNames) setCamField(shot, n, fieldId, value, scope === 'next' && live.some(t => t.cams[n]) ? 'next' : 'all', takes);
 }
 
-// ---- 整理：專案 > 集數／日期 > 場記表和備註文件 ----
+// ---- 整理：專案 > 劇中內容／日期 > 場記表和備註文件 ----
 export const normEp = v => { const x = String(v ?? '').trim(); return /^\d+$/.test(x) ? String(Number(x)) : x; };
-export const dirKey = x => `${normEp(x.ep)}|${x.date || ''}`;
+export const normStory = v => String(v ?? '').trim().replace(/\s+/g, ' ');
+export const dirKey = x => `${normStory(x.story)}|${x.date || ''}`;
 export const epLabel = ep => (filled(normEp(ep)) ? `EP${pad(normEp(ep), 2)}` : '');
-export const dirLabel = x => [epLabel(x.ep), x.date || '沒有日期'].filter(Boolean).join('　');
-// 資料夾由場記表的集和日期自動歸類，不另外記「在哪個資料夾」，所以不會放錯或不見。rows：備註文件和空資料夾。
+export const dirLabel = x => [normStory(x.story), x.date || '沒有日期'].filter(Boolean).join('　');
+// 劇中內容裡如果寫了 EP04、第 4 集，新鏡頭的「集」先幫忙帶
+export const epFrom = v => normEp((/ep\s*0*(\d+)|第\s*0*(\d+)\s*集/i.exec(v || '') || []).slice(1).find(Boolean));
+// 資料夾由場記表的劇中內容和日期自動歸類，不另外記「在哪個資料夾」，所以不會放錯或不見。rows：備註文件和空資料夾。
 export function folders(shots, rows) {
   const m = new Map();
-  const at = x => { const k = dirKey(x); if (!m.has(k)) m.set(k, { key: k, ep: normEp(x.ep), date: x.date || '', shots: [], docs: [] }); return m.get(k); };
+  const at = x => { const k = dirKey(x); if (!m.has(k)) m.set(k, { key: k, story: normStory(x.story), date: x.date || '', shots: [], docs: [] }); return m.get(k); };
   shots.forEach(s => at(s).shots.push(s));
   rows.forEach(r => { const d = at(r); if (r.type === 'doc') d.docs.push(r); });
   return [...m.values()];
@@ -215,11 +236,13 @@ export function folders(shots, rows) {
 const cmpNo = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'zh-Hant', { numeric: true });
 export function sortFolders(list, how = 'new') {
   const day = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  return [...list].sort(how === 'ep' ? (a, b) => cmpNo(a.ep, b.ep) || day(a, b) : how === 'old' ? (a, b) => day(a, b) || cmpNo(a.ep, b.ep) : (a, b) => day(b, a) || cmpNo(a.ep, b.ep));
+  return [...list].sort(how === 'story' || how === 'ep' ? (a, b) => cmpNo(a.story, b.story) || day(a, b) : how === 'old' ? (a, b) => day(a, b) || cmpNo(a.story, b.story) : (a, b) => day(b, a) || cmpNo(a.story, b.story));
 }
+// 建立的先後，最新的在下面。「上一顆、下一顆」也照這個順序
+export const byMade = (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
 export function sortShots(list, how = 'new', statusOf = () => '') {
   const no = (a, b) => cmpNo(a.scene, b.scene) || cmpNo(a.shotNo, b.shotNo) || a.createdAt - b.createdAt, rank = { miss: 0, none: 1, done: 2 };
-  return [...list].sort(how === 'scene' ? no : how === 'status' ? (a, b) => rank[statusOf(a)] - rank[statusOf(b)] || no(a, b) : (a, b) => b.createdAt - a.createdAt);
+  return [...list].sort(how === 'scene' ? no : how === 'status' ? (a, b) => rank[statusOf(a)] - rank[statusOf(b)] || no(a, b) : byMade);
 }
 export function shotStatus(shot, takes) {
   if (!takes.some(t => t.shotId === shot.id && !t.deletedAt && t.kind === 'take')) return 'none';
@@ -227,11 +250,11 @@ export function shotStatus(shot, takes) {
 }
 const words = q => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
 export function shotMatches(shot, takes, q) {
-  const text = [sceneLabel(shot), epLabel(shot.ep), shot.date, shot.recorder, ...Object.values(shot.fields).flat(), ...shot.cams.flatMap(c => [c.base.model, c.base.lens]),
+  const text = [sceneLabel(shot), shot.story, epLabel(shot.ep), shot.date, shot.recorder, ...shot.cams.flatMap(c => [c.base.model, c.base.lens, ...Object.values(c.info).flat()]),
     ...takes.filter(t => t.shotId === shot.id && !t.deletedAt).flatMap(t => [t.note, ...t.tags, ...Object.entries(t.cams).map(([n, c]) => fileName(n, c))])].filter(filled).join('\n').toLowerCase();
   return words(q).every(w => text.includes(w));
 }
-export const docMatches = (d, q) => { const text = [d.title, d.text, epLabel(d.ep), d.date].join('\n').toLowerCase(); return words(q).every(w => text.includes(w)); };
+export const docMatches = (d, q) => { const text = [d.title, d.text, d.story, d.date].join('\n').toLowerCase(); return words(q).every(w => text.includes(w)); };
 
 // ---- 缺漏 ----
 // 推、拉、橫移才問軌道長；手持、穩定器、搖臂不用軌道。
@@ -239,10 +262,8 @@ export const usesTrack = v => { const a = [].concat(v || []); return ['推', '�
 export function missing(shot, takes) {
   const out = [], live = liveTakes(takes, shot.id);
   for (const f of SHOT_FIELDS) {
-    if (f.need !== 'must') continue;
-    const v = f.id in shot ? shot[f.id] : shot.fields[f.id];
-    if (f.id === 'fxType' && filled(shot.fields.fxWhat)) continue; // CG 內容：選類型或寫要做什麼，有一個就算
-    if (!filled(v)) out.push({ where: 'shot', id: f.id, label: f.short || f.label });
+    if (f.need !== 'must' || !CARD.includes(f.id)) continue;
+    if (!filled(shot[f.id])) out.push({ where: 'shot', id: f.id, label: f.short || f.label });
   }
   if (!shot.photos.some(p => p.kind === 'frame' && !p.deletedAt)) out.push({ where: 'photo', id: 'frame', label: '畫面照片' });
   for (const c of shot.cams) {
@@ -252,6 +273,7 @@ export function missing(shot, takes) {
       const must = f.need === 'must' || (f.need === 'track' && usesTrack(c.base.move));
       if (must && !filled(c.base[f.id])) out.push({ where: 'cam', cam: c.name, id: f.id, label: `${c.name} 機${f.short || f.label}` });
     }
+    for (const f of INFO_FIELDS) if (f.need === 'must' && !filled(c.info[f.id]) && !(f.id === 'fxType' && filled(c.info.fxWhat))) out.push({ where: 'info', cam: c.name, id: f.id, label: `${c.name} 機${f.short || f.label}` }); // CG 內容：選類型或寫要做什麼，有一個就算
   }
   if (!live.some(t => t.kind === 'take')) out.push({ where: 'take', id: 'none', label: '還沒有 Take' });
   const nos = live.filter(t => t.kind === 'take').map(t => t.no);

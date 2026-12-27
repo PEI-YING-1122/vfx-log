@@ -7,7 +7,8 @@ export const SCENE_RE = /^(?:EP(\d+)-)?S(\d+[A-Za-z]?)(?:-(.+))?$/i;
 const MACH = ['iso', 'shutter', 'wb', 'fps', 'res'], NAME = { focal: '焦段', iso: 'ISO', shutter: '開角度', wb: '色溫', fps: 'FPS', res: '解析度' };
 const clips = f => { const a = Number(f.clip?.slice(1)), b = Number((f.to || f.clip)?.slice(1)); return Array.from({ length: b >= a && b - a < 40 ? b - a + 1 : 1 }, (_, i) => `C${String(a + i).padStart(3, '0')}`); }; // 連號 C001-3 是三條
 export const clipName = f => (f.to ? `${f.clip}～${f.to}` : f.clip);
-const isSide = v => /^有?側?錄(mo&?(現場)?|現場)$/i.test(plain(v)), isBall = v => /^有?((光球|灰球)色?[板版卡]?|色[板版卡])$/.test(plain(v)), isStill = v => plain(v) === '定鏡';
+// 「mo&現場」＝有側錄 mo ＋ 有側錄現場（使用者 2026-12-27 確認）
+export const isSide = v => /^(有?側?錄(mo&?(現場)?|現場)|mo&?現場)$/i.test(plain(v)); const isBall = v => /^有?((光球|灰球)色?[板版卡]?|色[板版卡])$/.test(plain(v)), isStill = v => plain(v) === '定鏡';
 const plain = s => String(s || '').replace(/[\s,，.。、*＊★☆]/g, '');
 const uniq = l => [...new Set(l)];
 // 一段字。把握不夠的字先換成 □，候選字（含模型第一個猜的）放在 subs 讓人點
@@ -99,7 +100,7 @@ export function build(items, { project, recorder = '', device = '', cfg = null, 
   const get = id => items.find(x => x.id === id), sc = sceneOf(use(get('scene'))) || { ep: '', scene: '', shotNo: '' }, date = use(get('date')), known = use(get('cam')) || [], files = items.filter(x => x.kind === 'file' && !x.drop).flatMap(f => (f.to && (f.ok || f.done) ? clips(f).map(clip => ({ ...f, clip, to: '' })) : [f]));
   const sure = f => f.ok || f.done, per = items.filter(x => x.id.includes(':') && filledV(use(x))).map(x => x.id.split(':')[1]), names = uniq([...known, ...(known.length ? [] : per), ...files.filter(sure).map(f => f.card[0])].filter(c => CAM_NAMES.includes(c))).sort(); const noCam = !names.length; if (noCam) names.push('A');
   const s = M.newShot({ project, story: sc.ep ? M.epLabel(sc.ep) : '', date: date || M.localDate(), recorder, device, cfg: null, ...sc }); s.createdAt = s.updatedAt = now;
-  const lost = [], say = [], where = x => (x.to === 'move' && !isStill(x.v) ? 'remark' : x.to), txt = to => items.filter(x => x.kind === 'text' && x.on && where(x) === to && x.v && !(x.weak && !x.done)).flatMap(x => (to === 'remark' && isSide(x.v) && (x.ok || x.done) ? [/mo/i.test(x.v) && '有側錄 mo', /現場/.test(x.v) && '有側錄現場'].filter(Boolean) : [said(x)])); // 寫法和 App 裡的快選一樣
+  const lost = [], say = [], where = x => ((x.to === 'move' && !isStill(x.v)) || (x.to === 'fxWhat' && isSide(x.v)) ? 'remark' : x.to), txt = to => items.filter(x => x.kind === 'text' && x.on && where(x) === to && x.v && !(x.weak && !x.done)).flatMap(x => (to === 'remark' && isSide(x.v) && (x.ok || x.done) ? [/mo/i.test(x.v) && '有側錄 mo', /現場/.test(x.v) && '有側錄現場'].filter(Boolean) : [said(x)])); // 寫法和 App 裡的快選一樣
   // 人選的攝影機和紙上其他地方寫的不一樣：照人選的，但要留一句話，不能悄悄不見或冒出來
   if (!known.length && !noCam) say.push(`攝影機沒有選，${names.join('、')} 機是從焦段、檔號來的`); else if (!noCam) for (const n of names) if (!known.includes(n)) say.push(`${n} 機沒有選，因為有它的檔號所以留著`);
   const base = {}, info = {}; for (const x of items) if (x.kind === 'val' && use(x) && !/^(scene|date)/.test(x.id)) { const [k, c] = x.id.split(':'); if (c && !names.includes(c)) say.push(`${x.label} ${use(x)} 沒有放進去`); for (const n of c ? [c].filter(n => names.includes(n)) : names) (base[n] ||= {})[k] = k === 'focal' ? focalOf(use(x)) : k === 'res' ? `${use(x)}K` : use(x); }

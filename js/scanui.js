@@ -2,7 +2,7 @@
 import * as M from './model.js';
 import * as DB from './db.js';
 import { shotField, RESULTS } from './fields.js';
-import { itemsOf, build, open as need, left, pageName, sceneOf, camKnown, clipName } from './scan.js';
+import { isSide, itemsOf, build, open as need, left, pageName, sceneOf, camKnown, clipName } from './scan.js';
 
 const CACHE = 'vfx-ocr-1', PK = ['ocr/pdf.min.mjs', 'ocr/pdf.worker.min.mjs'];
 // 檔名和大小：下載完核對，少一點都不算
@@ -143,7 +143,7 @@ ${wait.length ? `<h2>等你核對（${wait.length} 頁）</h2>${wait.filter(p =>
     if (x.kind === 'set') return `<div class="chips">${cs(x, x.opts, v => x.v.includes(v), 'scanSet')}</div>`;
     if (x.kind === 'text') {
       const ch = [...x.v]; let k = -1; const subs = ok ? [] : x.subs.map(s => ({ ...s, at: ch.findIndex((c, i) => c === '□' && i > k && ((k = i), true)) })).filter(s => s.at >= 0);
-      return `<textarea data-scan="${x.id}" rows="1" aria-label="${esc(x.label)}">${esc(x.v)}</textarea>${subs.length ? `<div class="subs">${subs.map((s, i) => `<div class="chips"><span>第 ${i + 1} 個 □</span>${s.c.map(c => `<button class="chip" data-act="scanSub" data-id="${x.id}" data-n="${s.at}" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('')}</div>` : ''}${x.to === 'place' && !ok && places().length ? `<div class="chips"><span>和別頁一樣</span>${cs(x, places(), () => false, 'scanUse')}</div>` : ''}`;
+      return `<textarea data-scan="${x.id}" rows="1" aria-label="${esc(x.label)}">${esc(x.v)}</textarea>${subs.length ? `<div class="subs">${subs.map((s, i) => `<div class="chips"><span>第 ${i + 1} 個 □</span>${s.c.map(c => `<button class="chip" data-act="scanSub" data-id="${x.id}" data-n="${s.at}" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('')}</div>` : ''}${x.to === 'place' && !ok && places().length ? `<div class="chips"><span>和別頁一樣</span>${cs(x, places(), () => false, 'scanUse')}</div>` : ''}${/^cg/.test(x.id) && !ok && /^m/i.test(x.v) && !isSide(x.v) ? `<div class="chips"><span>常寫的</span>${cs(x, ['mo&現場'], () => false, 'scanUse')}</div>` : ''}`;
     }
     return `<p class="sv">${esc(fileName(x))}</p>${x.to ? '<p class="mute">連號，會分成一條一條的 Take</p>' : ''}${ok || x.ok || x.seen ? '' : `<div class="chips"><span>卡號</span>${cs(x, cards(), v => v === x.card, 'scanCard')}</div><div class="chips"><span>檔號</span>${cs(x, x.alt.filter(Boolean).map(v => v.replace('-', '～')), v => v === clipName(x), 'scanClip')}</div>`}
 <div class="seg res">${RESULTS.map(r => `<button class="${x.take === 'take' && x.result === r ? (maybe(x) ? 'may' : `on ${r.toLowerCase()}`) : ''}" data-act="scanRes" data-id="${x.id}" data-v="${r}">${r}</button>`).join('')}<button class="${x.take === 'ball' ? (maybe(x) ? 'may' : 'on ball') : ''}" data-act="scanRes" data-id="${x.id}" data-v="">灰球／色卡</button></div>${!ok && !x.result && x.take !== 'ball' && (x.ok || x.seen) ? `<div class="chips"><button class="chip" data-act="scanRes" data-id="${x.id}" data-v="none">表上沒寫結果</button></div>` : ''}`;

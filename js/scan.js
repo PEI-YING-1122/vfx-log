@@ -13,8 +13,9 @@ const uniq = l => [...new Set(l)];
 // 一段字。把握不夠的字先換成 □，候選字（含模型第一個猜的）放在 subs 讓人點
 function text(id, label, t, to, on = true) {
   const fix = t.side || t.ball || t.voc, sure = fix ? plain(fix).toLowerCase() === plain(t.v).toLowerCase() : t.ok, ch = [...(t.v || '')];
-  if (fix) return { id, label, kind: 'text', to, on, v: fix, ok: sure, alt: sure ? [] : [fix], subs: [], box: t.box, side: !!t.side, ball: !!t.ball };
-  const subs = (t.bad || []).map(i => ({ i, c: uniq([ch[i], ...(t.alts?.[i] || [])]).filter(c => c && c.trim()).slice(0, 5) }));
+  const mask = () => ch.map((c, i) => ((t.bad || []).includes(i) ? '□' : c)).join('').trim();
+  if (fix) return { id, label, kind: 'text', to, on, v: fix, raw: sure ? undefined : mask() || '□', ok: sure, alt: sure ? [] : [fix], subs: [], box: t.box, side: !!t.side, ball: !!t.ball };
+  const subs = (t.bad || []).map(i => ({ i, c: uniq([ch[i], ...(t.alts?.[i] || [])].map(c => (c === '（' ? '(' : c === '）' ? ')' : c))).filter(c => c && c.trim()).slice(0, 5) }));
   return { id, label, kind: 'text', to, on, v: ch.map((c, i) => (subs.some(s => s.i === i) ? '□' : c)).join('').trim(), ok: !!ch.length && !subs.length, subs, box: t.box };
 }
 const val = (id, label, x, more = {}) => ({ id, label, kind: 'val', v: x.ok ? x.v : '', ok: !!x.ok, alt: uniq([x.v, ...(x.alt || [])]).filter(Boolean).slice(0, 5), box: x.box, hid: !!x.hid, ...more });
@@ -24,7 +25,7 @@ const REG = { iso: [366, 128, 464, 176], shutter: [555, 128, 644, 176], focal: [
 const R0 = (x1, y1, x2, y2) => ({ x1, y1, x2, y2 }), grow = (b, x, y, d = y) => ({ x1: Math.max(0, b.x1 - x), y1: Math.max(0, b.y1 - y), x2: Math.min(1091, b.x2 + x), y2: Math.min(1543, b.y2 + d) }), hits = (r, b) => { const x = (b.x1 + b.x2) / 2, y = (b.y1 + b.y2) / 2; return x > r.x1 && x < r.x2 && y > r.y1 && y < r.y2; };
 export function itemsOf({ F: F0, files, rows: rows0, low, art = {} }) {
   const plan = (art.panels || []).filter(b => b.x2 - b.x1 > 250 && b.y2 - b.y1 > 90).map(b => ({ box: grow(b, 40, 34, 14), name: '平面圖' })), hard = [...plan, ...(art.boards || []).map(b => ({ box: grow(b, 12, 20, 40), name: '分鏡圖' }))], soft = (art.photos || []).map(b => ({ box: grow(b, 34, 44), name: '照片上的標記' }));
-  const keepT = l => (l || []).filter(t => { const r = t.box && !t.side && !t.ball && hard.find(q => hits(q.box, t.box)); if (r) r.n = (r.n || 0) + 1; return !r; });
+  const keepT = l => (l || []).filter(t => { const r = t.box && !t.side && !t.ball && hard.find(q => hits(q.box, t.box) && !(q.name === '分鏡圖' && t.ok && [...plain(t.v)].length > 2)); if (r) { r.n = (r.n || 0) + 1; if (t.ok && [...plain(t.v)].length > 1) (r.w ||= []).push(t.v); } return !r; });
   const F = { ...F0 }, rows = rows0.map(r => (r.notes ? { ...r, notes: keepT(r.notes) } : r)); for (const k of ['cg', 'info', 'caption', 'other', 'rest', 'miss']) if (F0[k]) F[k] = keepT(F0[k]);
   // 手畫的小圖：一筆比字大很多。旁邊沒讀到的筆畫算同一張圖。大小在中間的說不準，要人看
   const draw = (F.miss || []).filter(m => m.big > 52).map(m => ({ box: grow(m.box, 6, 6), name: '手畫的圖', n: 1, ask: m.big <= 72 })), close = (a, b) => a.x1 < b.x2 + 50 && b.x1 < a.x2 + 50 && a.y1 < b.y2 + 50 && b.y1 < a.y2 + 50, join = (a, b) => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) });
@@ -73,7 +74,7 @@ export function itemsOf({ F: F0, files, rows: rows0, low, art = {} }) {
   for (let i = out.length - 1; i >= 0; i--) { const x = out[i]; if (x.kind !== 'text' || x.on) continue; const r = [...hard, ...soft].find(q => hits(q.box, x.box)); if (r) { r.n = (r.n || 0) + 1; out.splice(i, 1); } }
   wide(/^cg/, 775, 1085); wide(/^info/, 510, 775); wide(/^place/, 130, 320); wide(/^note/, 412, 900); wide(/^cap/, 60, 505);
   [...(F.other || []), ...F.rest].forEach((t, i) => out.push(text(`rest${i}`, '其他地方的字', t, 'remark', false)));
-  [...hard, ...draw, ...soft].filter(r => r.n || r.name === '平面圖').forEach((r, i) => out.push({ id: `art${i}`, label: r.name, kind: 'art', ok: !r.ask, v: '', n: r.n || 0, alt: [], subs: [], box: r.box }));
+  [...hard, ...draw, ...soft].filter(r => r.n || r.name === '平面圖').forEach((r, i) => out.push({ id: `art${i}`, label: r.name, kind: 'art', ok: !r.ask, v: '', n: r.n || 0, w: r.w, alt: [], subs: [], box: r.box }));
   if (low) for (const x of out) if (x.kind !== 'art') { x.ok = false; if (x.kind === 'val') x.v = ''; if (x.kind === 'text') x.weak = true; } // 圖太小或壓縮太多：全部要人看過
   return out;
 }
@@ -92,11 +93,13 @@ export const sceneOf = v => { const m = SCENE_RE.exec(String(v || '').trim()); r
 export const pageName = items => { const s = use(items.find(x => x.id === 'scene')); return s || '場次還沒確認'; };
 
 // 確認完的一頁 → 一張場記表和它的 Take。看不清的檔號不亂填：寫進備註，照片裡有原圖
+// 沒確認的字放進場記表時，一定看得出來沒確認：有 □ 的照原樣，沒有的後面註明
+const said = x => { if (x.ok || x.done) return x.v; const s = x.raw || x.v; return s.includes('□') ? s : `${s}（沒確認）`; };
 export function build(items, { project, recorder = '', device = '', cfg = null, photoId, now = Date.now() }) {
   const get = id => items.find(x => x.id === id), sc = sceneOf(use(get('scene'))) || { ep: '', scene: '', shotNo: '' }, date = use(get('date')), known = use(get('cam')) || [], files = items.filter(x => x.kind === 'file' && !x.drop).flatMap(f => (f.to && (f.ok || f.done) ? clips(f).map(clip => ({ ...f, clip, to: '' })) : [f]));
   const sure = f => f.ok || f.done, per = items.filter(x => x.id.includes(':') && filledV(use(x))).map(x => x.id.split(':')[1]), names = uniq([...known, ...(known.length ? [] : per), ...files.filter(sure).map(f => f.card[0])].filter(c => CAM_NAMES.includes(c))).sort(); const noCam = !names.length; if (noCam) names.push('A');
   const s = M.newShot({ project, story: sc.ep ? M.epLabel(sc.ep) : '', date: date || M.localDate(), recorder, device, cfg: null, ...sc }); s.createdAt = s.updatedAt = now;
-  const lost = [], say = [], where = x => (x.to === 'move' && !isStill(x.v) ? 'remark' : x.to), txt = to => items.filter(x => x.kind === 'text' && x.on && where(x) === to && x.v && !(x.weak && !x.done)).flatMap(x => (to === 'remark' && isSide(x.v) ? [/mo/i.test(x.v) && '有側錄 mo', /現場/.test(x.v) && '有側錄現場'].filter(Boolean) : [x.v])); // 寫法和 App 裡的快選一樣
+  const lost = [], say = [], where = x => (x.to === 'move' && !isStill(x.v) ? 'remark' : x.to), txt = to => items.filter(x => x.kind === 'text' && x.on && where(x) === to && x.v && !(x.weak && !x.done)).flatMap(x => (to === 'remark' && isSide(x.v) && (x.ok || x.done) ? [/mo/i.test(x.v) && '有側錄 mo', /現場/.test(x.v) && '有側錄現場'].filter(Boolean) : [said(x)])); // 寫法和 App 裡的快選一樣
   // 人選的攝影機和紙上其他地方寫的不一樣：照人選的，但要留一句話，不能悄悄不見或冒出來
   if (!known.length && !noCam) say.push(`攝影機沒有選，${names.join('、')} 機是從焦段、檔號來的`); else if (!noCam) for (const n of names) if (!known.includes(n)) say.push(`${n} 機沒有選，因為有它的檔號所以留著`);
   const base = {}, info = {}; for (const x of items) if (x.kind === 'val' && use(x) && !/^(scene|date)/.test(x.id)) { const [k, c] = x.id.split(':'); if (c && !names.includes(c)) say.push(`${x.label} ${use(x)} 沒有放進去`); for (const n of c ? [c].filter(n => names.includes(n)) : names) (base[n] ||= {})[k] = k === 'focal' ? focalOf(use(x)) : k === 'res' ? `${use(x)}K` : use(x); }
@@ -108,10 +111,10 @@ export function build(items, { project, recorder = '', device = '', cfg = null, 
   const good = files.filter(f => sure(f) && f.card && f.clip), by = names.map(n => good.filter(f => f.card[0] === n)).filter(l => l.length), pair = by.length > 1 && by.every(l => l.length === by[0].length && l.every((f, i) => kindOf(f) === kindOf(by[0][i]))) && files.every(f => good.includes(f));
   for (const f of files) if (!good.includes(f)) lost.push(`第 ${f.row + 1} 列`); // 看不清的檔號
   const sets = pair ? by[0].map((_, i) => by.map(l => l[i])) : good.map(f => [f]); let no = 0;
-  const takes = sets.map((l, i) => ({ id: M.uid(), schema: s.schema, shotId: s.id, kind: kindOf(l[0]), no: kindOf(l[0]) === 'take' ? ++no : null, seq: i + 1, cams: Object.fromEntries(l.map(f => [f.card[0], { card: Number(f.card.slice(1)), clip: Number(f.clip.slice(1)), result: kindOf(f) === 'take' ? (f.rok || f.done ? f.result : '') : 'OK', diff: {} }])), note: uniq(l.flatMap(f => items.filter(x => x.kind === 'text' && x.on && x.to === `row${f.row}` && x.v && !(x.weak && !x.done) && !(isBall(x.v) && kindOf(f) === 'ball')).map(x => (l.length > 1 && by.length > 1 ? `${f.card[0]} 機：${x.v}` : x.v)))).join('；'), tags: [], by: recorder, device, at: day + i, updatedAt: now, deletedAt: null }));
+  const takes = sets.map((l, i) => ({ id: M.uid(), schema: s.schema, shotId: s.id, kind: kindOf(l[0]), no: kindOf(l[0]) === 'take' ? ++no : null, seq: i + 1, cams: Object.fromEntries(l.map(f => [f.card[0], { card: Number(f.card.slice(1)), clip: Number(f.clip.slice(1)), result: kindOf(f) === 'take' ? (f.rok || f.done ? f.result : '') : 'OK', diff: {} }])), note: uniq(l.flatMap(f => items.filter(x => x.kind === 'text' && x.on && x.to === `row${f.row}` && x.v && !(x.weak && !x.done) && !(isBall(x.v) && kindOf(f) === 'ball')).map(x => (l.length > 1 && by.length > 1 ? `${f.card[0]} 機：${said(x)}` : said(x))))).join('；'), tags: [], by: recorder, device, at: day + i, updatedAt: now, deletedAt: null }));
   // 那一條沒有建 Take，寫在旁邊的說明改放備註，不能跟著不見
   const unread = items.filter(x => x.kind === 'text' && x.on && !x.done && (x.miss || x.weak)).length; if (unread) say.push(`有 ${unread} 處字沒讀出來，見手寫原圖`);
-  const orphan = items.filter(x => x.kind === 'text' && x.on && x.v && !(x.weak && !x.done) && /^row/.test(x.to) && !good.some(f => `row${f.row}` === x.to)).map(x => `第 ${Number(x.to.slice(3)) + 1} 列：${x.v}`);
+  const orphan = items.filter(x => x.kind === 'text' && x.on && x.v && !(x.weak && !x.done) && /^row/.test(x.to) && !good.some(f => `row${f.row}` === x.to)).map(x => `第 ${Number(x.to.slice(3)) + 1} 列：${said(x)}`);
   if (noCam) say.push('攝影機沒有確認，先放在 A 機'); else if (get('cam') && !get('cam').ok && !get('cam').done && !get('cam').touched) say.push('攝影機沒有確認，見手寫原圖'); if (!date) say.push('日期看不清'); if (lost.length) say.push(`${lost.join('、')}的檔號看不清，見手寫原圖`);
   const remark = uniq([...say, ...txt('remark'), ...orphan]).join('\n'), move = txt('move').length ? ['定鏡'] : null;
   // 「Acam: 搖臂」這種：字留在備註，運鏡欄也勾起來

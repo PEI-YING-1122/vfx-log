@@ -67,7 +67,7 @@ export function scanUi({ S, $, esc, toast, render, renderSheet, persist, save, c
     const B = Z.busy = { i: 0, n: files.length, pages: 0, stop: false }, project = S.set.project, bad = [], had = new Set(mine().map(p => p.name)); let lock = null, at = ''; Z.err = ''; Z.broken = false; save({ kv: [{ k: 'scanbusy', names: files.map(f => f.name), project }] }); render();
     navigator.wakeLock?.request('screen').then(l => { if (Z.busy) lock = l; else l.release(); }).catch(() => {});
     const add = async (page, name, blob) => {
-      const id = M.uid(), buf = await blob.arrayBuffer(), rec = { id, type: 'image/jpeg', w: page.w, h: page.h, buf }, row = { k: `scan:${id}`, id, project, name, at: Date.now() + B.pages, again: had.has(name), low: !!page.low, none: !page.F, why: page.why, items: page.F ? itemsOf(page) : [], shotId: '' };
+      const id = M.uid(), at = Z.at = Math.max(Date.now(), (Z.at || 0) + 1), buf = await blob.arrayBuffer(), rec = { id, type: 'image/jpeg', w: page.w, h: page.h, buf }, row = { k: `scan:${id}`, id, project, name, at, again: had.has(name), low: !!page.low, none: !page.F, why: page.why, items: page.F ? itemsOf(page) : [], shotId: '' };
       await persist({ photos: [rec], kv: [row] }); Z.pages.push(row); B.pages++; if (S.view === 'scan') soft();
     };
     try {
@@ -90,7 +90,8 @@ export function scanUi({ S, $, esc, toast, render, renderSheet, persist, save, c
   // 整頁的大圖只留正在看的這一張；同一頁的每一格共用同一份
   const free = u => u.then(x => x && URL.revokeObjectURL(x)).catch(() => {});
   function pageUrl(id) { for (const [k, u] of urls) if (k !== cur()?.id) { free(u); urls.delete(k); } if (!urls.has(id)) { const u = DB.get('photos', id).then(r => (r ? URL.createObjectURL(new Blob([r.buf], { type: r.type })) : '')); urls.set(id, u); u.catch(() => urls.delete(id)); } return urls.get(id); }
-  function fill() { document.querySelectorAll('[data-pg]').forEach(async el => { try { const u = await pageUrl(el.dataset.pg); if (!u) return; if (el.tagName === 'IMG') { if (!el.src) el.src = u; } else el.style.backgroundImage = `url(${u})`; } catch { /* 圖讀不到就空著 */ } }); }
+  const grow = e => { if (!CSS.supports('field-sizing', 'content')) { e.style.height = 'auto'; e.style.height = `${e.scrollHeight + 4}px`; } };
+  function fill() { document.querySelectorAll('textarea[data-scan]').forEach(grow); document.querySelectorAll('[data-pg]').forEach(async el => { try { const u = await pageUrl(el.dataset.pg); if (!u) return; if (el.tagName === 'IMG') { if (!el.src) el.src = u; } else el.style.backgroundImage = `url(${u})`; } catch { /* 圖讀不到就空著 */ } }); }
   const put = p => p.shotId && S.shots.find(s => s.id === p.shotId && !s.deletedAt); // 放進去又復原的，回到還沒放
   function tile(p) {
     const n = left(p.items), done = put(p);
@@ -108,21 +109,22 @@ ${wait.length ? `<h2>等你核對（${wait.length} 頁）</h2>${wait.filter(p =>
   }
   // 從整頁裡切出這一格的原圖
   const crop = (p, b, w = 330, h = 120) => { const m = 8, x1 = Math.max(0, b.x1 - m), y1 = Math.max(0, b.y1 - m), bw = Math.min(PW, b.x2 + m) - x1, bh = Math.min(PH, b.y2 + m) - y1, z = Math.min(w / bw, h / bh, 2); return `<div class="crop" data-pg="${p.id}" role="img" aria-label="原圖" style="width:${(bw * z).toFixed(1)}px;height:${(bh * z).toFixed(1)}px;background-size:${(PW * z).toFixed(1)}px ${(PH * z).toFixed(1)}px;background-position:${(-x1 * z).toFixed(1)}px ${(-y1 * z).toFixed(1)}px"></div>`; };
-  const cs = (x, l, on, a = 'scanPick') => l.map(v => `<button class="chip ${on(v) ? 'on' : ''}" data-act="${a}" data-id="${x.id}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
+  const maybe = x => (x.kind === 'set' || x.kind === 'file') && need(x) && !x.touched; // 還沒確認的猜測：虛線框，不打勾
+  const cs = (x, l, on, a = 'scanPick') => l.map(v => `<button class="chip ${on(v) ? (maybe(x) ? 'may' : 'on') : ''}" data-act="${a}" data-id="${x.id}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
   // 同一個景會連拍很多張：別頁確認過的劇中地，點一下就能沿用
   const places = () => [...new Set(mine().filter(p => p.k !== Z.id).reverse().flatMap(p => p.items.filter(x => x.to === 'place' && x.done && x.on && x.v && !x.v.includes('□')).map(x => x.v)))].slice(0, 4);
   // 一列只有一種版型：左邊原圖、上面欄位名稱和狀態、右上圖示按鈕、下面內容
-  const ICON = { ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', edit: '<path d="M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19 4 20z"/>', drop: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>', back: '<path d="M9 6L4.5 10.5 9 15M5 10.5h9a5 5 0 010 10h-3"/>', word: '<path d="M5 6h14M12 6v13M9 19h6"/>' };
+  const ICON = { ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', edit: '<path d="M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19 4 20z"/>', drop: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>', back: '<path d="M9 6L4.5 10.5 9 15M5 10.5h9a5 5 0 010 10h-3"/>', art: '<path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01"/>', word: '<path d="M5 6h14M12 6v13M9 19h6"/>' };
   const ib = (k, a, id, t, c = '') => `<button class="ib ${c}" data-act="${a}" data-id="${id}" aria-label="${t}" title="${t}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg></button>`;
   const gone = x => (x.kind === 'file' ? x.drop : x.kind === 'text' && !x.on), has = v => (Array.isArray(v) ? v.length > 0 : !!v);
   // 這一格放在哪一區。人動過的先留在原地，換區或換頁才搬走，不會按了就不見
   const natural = x => (need(x) ? 'todo' : x.kind === 'art' || gone(x) || (x.blank && !has(x.v)) ? 'etc' : 'sure'), tabOf = x => Z.held?.get(x.id) || natural(x);
   function why(x) { // 為什麼要人看，一句話
     if (x.kind === 'val') return `${x.hid ? '被照片蓋住' : '看不清楚'}，${x.alt.length ? '選一個' : '請自己填'}`;
-    if (x.kind === 'set') return x.guess ? '沒看到圈，這是從焦段、檔號推的' : x.hid ? '有一部分被照片蓋住' : x.alt ? '兩台機各是哪一個？' : '不確定圈的是哪個';
+    if (x.kind === 'set') { const a = x.guess ? '沒看到圈，從焦段、檔號推的' : x.hid ? '有一部分被照片蓋住' : x.alt ? '兩台機各是哪一個？' : '不確定圈的是哪個'; return maybe(x) && x.v.length ? `${a}，虛線是猜的` : a; }
     if (x.kind === 'art') return '像是畫的圖，對嗎？';
     if (x.kind === 'text') return x.miss ? '有字，但沒讀出來' : x.alt?.length ? `是「${x.v}」嗎？` : x.v.includes('□') ? '□ 是看不清楚的字' : '請對照原圖';
-    return x.struck ? '看不清楚，也可能是劃掉的' : x.guess ? '像是灰球或色卡' : x.ok ? '沒看到打勾，選結果' : '檔號請對照原圖';
+    return x.struck ? '看不清楚，也可能是劃掉的' : x.guess ? '像是灰球或色卡' : x.ok || x.seen ? (x.result ? '不確定勾的是哪個' : '沒看到打勾，選結果') : '檔號請對照原圖';
   }
   const fileName = x => `${x.card ? M.cardName(x.card[0], Number(x.card.slice(1))) : '？？？？'}_${clipName(x) || '？？？？'}`;
   function icons(x) {
@@ -130,26 +132,26 @@ ${wait.length ? `<h2>等你核對（${wait.length} 頁）</h2>${wait.filter(p =>
     if (x.kind === 'val') return ib('edit', 'scanEdit', x.id, '自己填');
     if (x.kind === 'set') return q ? ib('ok', 'scanOk', x.id, x.v.length ? '對' : '沒有圈，留空白', 'yes') : '';
     if (x.kind === 'art') return (q ? ib('ok', 'scanOk', x.id, '對，是圖', 'yes') : '') + ib('word', 'scanWord', x.id, '裡面有要記的字');
-    if (x.kind === 'text') return (q && !(x.miss && !x.v) ? ib('ok', 'scanOk', x.id, x.v.includes('□') ? '就這樣，保留 □' : '對', 'yes') : '') + ib('drop', 'scanOn', x.id, '不要放進去');
-    return (q && x.card && x.clip ? ib('ok', 'scanOk', x.id, '對', 'yes') : '') + ib('edit', 'scanFileEdit', x.id, '改檔號') + ib('drop', 'scanDrop', x.id, '不要放進去');
+    if (x.kind === 'text') return (q && !(x.miss && !x.v) ? ib('ok', 'scanOk', x.id, x.v.includes('□') ? '就這樣，保留 □' : '對', 'yes') : '') + (x.was ? ib('art', 'scanArt', x.id, '改回圖，不記字') : ib('drop', 'scanOn', x.id, '不要放進去'));
+    return (q && x.card && x.clip && (x.result || x.take === 'ball' || !(x.ok || x.seen)) ? ib('ok', 'scanOk', x.id, '對', 'yes') : '') + ib('edit', 'scanFileEdit', x.id, '改檔號') + ib('drop', 'scanDrop', x.id, '不要放進去');
   }
   function body(x) {
     const ok = !need(x);
     if (gone(x)) return `<p class="sv off">${esc(x.kind === 'file' ? fileName(x) : x.v || '（沒讀出來的字）')}</p>`;
-    if (x.kind === 'art') return `<p class="mute">${x.n ? `上面有 ${x.n} 處字或符號，` : ''}不轉成文字，看原圖就好</p>`;
+    if (x.kind === 'art') return `<p class="mute">${x.n ? `上面有 ${x.n} 處字或符號，` : ''}不轉成文字，看原圖就好${x.w?.length ? `。收起來的字：${esc(x.w.join('、'))}` : ''}</p>`;
     if (x.kind === 'val') return ok ? `<p class="sv">${esc(x.v || '空白')}</p>` : `<div class="chips">${cs(x, x.alt, () => false)}<button class="chip" data-act="scanSkip" data-id="${x.id}">留空白</button></div>`;
     if (x.kind === 'set') return `<div class="chips">${cs(x, x.opts, v => x.v.includes(v), 'scanSet')}</div>`;
     if (x.kind === 'text') {
       const ch = [...x.v]; let k = -1; const subs = ok ? [] : x.subs.map(s => ({ ...s, at: ch.findIndex((c, i) => c === '□' && i > k && ((k = i), true)) })).filter(s => s.at >= 0);
       return `<textarea data-scan="${x.id}" rows="1" aria-label="${esc(x.label)}">${esc(x.v)}</textarea>${subs.length ? `<div class="subs">${subs.map((s, i) => `<div class="chips"><span>第 ${i + 1} 個 □</span>${s.c.map(c => `<button class="chip" data-act="scanSub" data-id="${x.id}" data-n="${s.at}" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('')}</div>` : ''}${x.to === 'place' && !ok && places().length ? `<div class="chips"><span>和別頁一樣</span>${cs(x, places(), () => false, 'scanUse')}</div>` : ''}`;
     }
-    return `<p class="sv">${esc(fileName(x))}</p>${x.to ? '<p class="mute">連號，會分成一條一條的 Take</p>' : ''}${ok || x.ok ? '' : `<div class="chips"><span>卡號</span>${cs(x, cards(), v => v === x.card, 'scanCard')}</div><div class="chips"><span>檔號</span>${cs(x, x.alt.filter(Boolean).map(v => v.replace('-', '～')), v => v === clipName(x), 'scanClip')}</div>`}
-<div class="seg res">${RESULTS.map(r => `<button class="${x.take === 'take' && x.result === r ? `on ${r.toLowerCase()}` : ''}" data-act="scanRes" data-id="${x.id}" data-v="${r}">${r}</button>`).join('')}<button class="${x.take === 'ball' ? 'on ball' : ''}" data-act="scanRes" data-id="${x.id}" data-v="">灰球／色卡</button></div>`;
+    return `<p class="sv">${esc(fileName(x))}</p>${x.to ? '<p class="mute">連號，會分成一條一條的 Take</p>' : ''}${ok || x.ok || x.seen ? '' : `<div class="chips"><span>卡號</span>${cs(x, cards(), v => v === x.card, 'scanCard')}</div><div class="chips"><span>檔號</span>${cs(x, x.alt.filter(Boolean).map(v => v.replace('-', '～')), v => v === clipName(x), 'scanClip')}</div>`}
+<div class="seg res">${RESULTS.map(r => `<button class="${x.take === 'take' && x.result === r ? (maybe(x) ? 'may' : `on ${r.toLowerCase()}`) : ''}" data-act="scanRes" data-id="${x.id}" data-v="${r}">${r}</button>`).join('')}<button class="${x.take === 'ball' ? (maybe(x) ? 'may' : 'on ball') : ''}" data-act="scanRes" data-id="${x.id}" data-v="">灰球／色卡</button></div>${!ok && !x.result && x.take !== 'ball' && (x.ok || x.seen) ? `<div class="chips"><button class="chip" data-act="scanRes" data-id="${x.id}" data-v="none">表上沒寫結果</button></div>` : ''}`;
   }
   const cards = () => { const l = cur().items.filter(x => x.kind === 'file' && x.card?.length === 4), n = [...new Set([...l.filter(x => x.done), ...l].map(x => x.card))], c = [...new Set(l.map(x => x.card[0]))]; return [...new Set(n.flatMap(k => [k, ...c.map(a => a + k.slice(1))]))].slice(0, 6); }; // 這一頁出現過的卡號，人確認過的排前面
   // 縮圖一樣大、都填滿：範圍不夠寬就左右多給一點，太寬就上下多給一點
   const fit = b => { let w = Math.max(b.x2 - b.x1 + 16, 130), h = b.y2 - b.y1 + 16; const R = 232 / 84, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2; if (w < h * R) w = h * R; else h = w / R; w = Math.min(w, PW); h = Math.min(h, PH); const x = Math.min(Math.max(0, cx - w / 2), PW - w), y = Math.min(Math.max(0, cy - h / 2), PH - h); return { x1: x + 8, y1: y + 8, x2: x + w - 8, y2: y + h - 8 }; };
-  const row = (p, x, ro) => { const q = need(x), off = gone(x), st = off ? '不放進去' : q ? why(x) : x.done ? '✓ 已確認' : ''; return `<div class="si ${off ? 'off' : q ? 'q' : x.done ? 'fin' : ''} ${Z.sel === x.id ? 'sel' : ''}" data-it="${x.id}"><button class="sc" data-act="scanSee" data-id="${x.id}" aria-label="在原圖上看${esc(x.label)}">${crop(p, fit(x.box), 232, 84)}</button><fieldset class="sb k-${x.kind}" ${ro ? 'disabled' : ''}><div class="sh"><h3>${esc(x.label)}</h3><small>${esc(st)}</small>${ro ? '' : `<span class="ibs">${icons(x)}</span>`}</div>${body(x)}</fieldset></div>`; };
+  const row = (p, x, ro) => { const q = need(x), off = gone(x), st = off ? '不放進去' : q ? why(x) : x.done ? `✓ 已確認${x.kind === 'file' && x.take !== 'ball' && !x.result ? '，沒寫結果' : ''}` : ''; return `<div class="si ${off ? 'off' : q ? 'q' : x.done ? 'fin' : ''} ${Z.sel === x.id ? 'sel' : ''}" data-it="${x.id}"><button class="sc" data-act="scanSee" data-id="${x.id}" aria-label="在原圖上看${esc(x.label)}">${crop(p, fit(x.box), 232, 84)}</button><fieldset class="sb k-${x.kind}" ${ro ? 'disabled' : ''}><div class="sh"><h3>${esc(x.label)}</h3><small>${esc(st)}</small>${ro ? '' : `<span class="ibs">${icons(x)}</span>`}</div>${body(x)}</fieldset></div>`; };
   function vPage() {
     const p = cur(), n = left(p.items), done = put(p), l = mine().filter(q => !put(q) && !q.gone && q !== p && !q.none), sel = Z.sel && item(Z.sel);
     Z.held ||= new Map(); Z.tab ||= n ? 'todo' : 'sure'; if (Z.tab === 'todo') for (const x of p.items) if (need(x)) Z.held.set(x.id, 'todo');
@@ -168,24 +170,24 @@ ${p.none ? '' : `<footer class="dock">${done ? `<button class="btn big" data-act
   sheets.scanf = h => { const x = item(h.id), p = cur(); return `${head('檔號')}${crop(p, x.box, wide(), 170)}<div class="chips lg">${['A', 'B', 'C', 'D'].map(c => `<button class="chip ${h.cam === c ? 'on' : ''}" data-act="scanCam" data-v="${c}">${c} 機</button>`).join('')}</div><div class="row">${slot(h, 'card', '卡號', `${h.cam || '？'}${h.card || '___'}`)}${slot(h, 'clip', '檔號', `C${h.clip || '___'}`)}${slot(h, 'to', '連號到（沒有就空著）', h.to ? `C${h.to}` : '—')}</div>${keypad('next')}<div class="row end"><button class="btn pri" data-act="scanFileOk" ${h.cam && Number(h.card) && Number(h.clip) ? '' : 'disabled'}>完成</button></div>`; };
 
   /* ---------- 按鈕 ---------- */
-  const seen = t => { Z.tab = t; Z.held = null; Z.sel = ''; };
+  const seen = t => { Z.sure = ''; Z.tab = t; Z.held = null; Z.sel = ''; };
   const change = (id, fn) => { const x = item(id); (Z.held ||= new Map()).set(id, tabOf(x)); fn(x); Z.sel = id; keep(cur()); render(); };
   const setV = (id, v) => change(id, x => { x.v = v; x.done = true; });
   Object.assign(act, {
     scanGet: () => { Z.dlErr = ''; download(); }, scanErr() { Z.err = ''; if (!Z.busy) save({}, { kv: ['scanbusy'] }); render(); }, scanStop() { if (Z.busy) { Z.busy.stop = true; stopWorker(); } },
-    scanOpen(d) { Z.id = d.v; seen(''); go('scanp'); }, scanBack() { Z.id = null; go('scan'); }, scanTab(d) { seen(d.v); render(); const e = document.querySelector('.spr'); if (e) e.scrollTop = 0; }, scanWord(d) { change(d.id, x => Object.assign(x, { kind: 'text', label: '圖裡的字', to: 'remark', on: true, v: '', ok: false, done: false, miss: true })); document.querySelector(`[data-it="${d.id}"] textarea`)?.focus(); },
+    scanOpen(d) { Z.id = d.v; seen(''); go('scanp'); }, scanBack() { Z.id = null; go('scan'); }, scanTab(d) { seen(d.v); render(); const e = document.querySelector('.spr'); if (e) e.scrollTop = 0; }, scanArt(d) { change(d.id, x => { Object.assign(x, x.was, { on: undefined, miss: undefined, to: undefined, done: true }); x.was = undefined; }); }, scanWord(d) { change(d.id, x => Object.assign(x, { was: { kind: 'art', label: x.label, ok: x.ok, v: '' }, kind: 'text', label: '圖裡的字', to: 'remark', on: true, v: '', ok: false, done: false, miss: true })); document.querySelector(`[data-it="${d.id}"] textarea`)?.focus(); },
     scanAgain() { Z.err = ''; Z.broken = false; download(true); }, // 新的下載完整才換掉舊的
     scanNext() { const l = mine().filter(q => !q.none && !q.gone && (!put(q) || q.k === Z.id)), n = l[(l.findIndex(q => q.k === Z.id) + 1) % l.length]; act.scanOpen({ v: n.k }); },
 scanDel(d) { const p = Z.pages.find(q => q.k === d.v); p.gone = !p.gone; keep(p); render(); toast(p.gone ? '拿掉了，在這一頁最下面可以放回來' : '放回來了'); }, // 不真的刪除
     scanNone() { const l = mine().filter(p => p.none && !p.gone && !put(p)); for (const p of l) p.gone = true; save({ kv: l }); render(); toast(`拿掉 ${l.length} 頁，在這一頁最下面可以放回來`); },
     scanSee(d) { Z.sel = d.id; render(); const i = document.querySelector('.spi i'); i?.scrollIntoView({ block: 'center' }); },
-    scanPick(d) { setV(d.id, d.v); }, scanSkip(d) { setV(d.id, ''); }, scanOk(d) { change(d.id, x => { x.done = true; }); },
-    scanSet(d) { change(d.id, x => { const f = shotField[x.id.split(':')[0]]; x.touched = true; x.v = x.v.includes(d.v) ? x.v.filter(v => v !== d.v) : f && !f.multi ? [d.v] : x.opts.filter(v => v === d.v || x.v.includes(v)); if (f && !f.multi) x.done = true; }); },
+    scanPick(d) { setV(d.id, d.v); }, scanSkip(d) { setV(d.id, ''); }, scanOk(d) { change(d.id, x => { if (x.kind === 'file' && x.take !== 'ball' && !x.result) x.seen = true; else x.done = true; }); if (need(item(d.id))) toast('檔號記好了。再點結果：OK、Keep 或 NG'); },
+    scanSet(d) { change(d.id, x => { const f = shotField[x.id.split(':')[0]]; if (maybe(x)) x.v = []; /* 猜的不算選過：點哪個就是選哪個 */ x.touched = true; x.v = x.v.includes(d.v) ? x.v.filter(v => v !== d.v) : f && !f.multi ? [d.v] : x.opts.filter(v => v === d.v || x.v.includes(v)); x.done = x.v.length > 0; }); },
     scanOn(d) { change(d.id, x => { x.on = !x.on; }); }, scanDrop(d) { change(d.id, x => { x.drop = !x.drop; }); },
     scanUse(d) { change(d.id, x => Object.assign(x, { v: d.v, done: true, on: true, subs: [], alt: [] })); },
     scanSub(d) { if (!item(d.id).subs.length) return; change(d.id, x => { const c = [...x.v], n = c.slice(0, Number(d.n)).filter(v => v === '□').length; c[Number(d.n)] = d.v; x.v = c.join(''); x.subs.splice(n, 1); if (!x.v.includes('□')) x.done = true; }); },
     scanCard(d) { change(d.id, x => { const was = x.card; for (const y of cur().items) if (y.kind === 'file' && !y.ok && !y.done && y.card === was && y.row >= x.row) y.card = d.v; }); }, // 下面沿用同一個卡號的一起改
-    scanClip(d) { change(d.id, x => { [x.clip, x.to = ''] = d.v.split('～'); }); }, scanRes(d) { change(d.id, x => { x.take = d.v ? 'take' : 'ball'; x.result = d.v; if (x.ok || x.seen) x.done = true; }); },
+    scanClip(d) { change(d.id, x => { [x.clip, x.to = ''] = d.v.split('～'); }); }, scanRes(d) { change(d.id, x => { x.take = d.v ? 'take' : 'ball'; x.result = d.v === 'none' ? '' : d.v; if (x.ok || x.seen) x.done = true; }); },
     scanEdit(d) { S.sheet = { type: 'scanv', id: d.id }; renderSheet(); if (item(d.id).how !== 'date') $('#other').focus(); },
     scanSave() { const h = S.sheet, x = item(h.id); let v = $('#other').value.trim(); if (x.how === 'scene') { v = v.toUpperCase().replace(/[\s_]+/g, '-').replace(/^(EP\d+)-(\d)/, '$1-S$2'); const s = sceneOf(v); if (v && !s) return toast('寫法要像 EP04-S20-18'); if (s?.shotNo) v = v.replace(/-[^-]*$/, m => m.toLowerCase()); } if (x.how === 'num') { v = v.replace(/\s|mm$|k$/gi, ''); const foc = x.id.startsWith('focal'); if (v && !(foc ? /^\d+(\.\d+)?([-~～–]\d+(\.\d+)?)?$/ : /^\d+(\.\d+)?$/).test(v)) return toast(foc ? '只能填數字。變焦寫成 24-70' : '只能填數字，例如 180'); } S.sheet = null; setV(h.id, v); },
     scanFileEdit(d) { const x = item(d.id); S.sheet = { type: 'scanf', id: d.id, cam: x.card?.[0] || '', card: x.card?.slice(1) || '', clip: x.clip?.slice(1) || '', to: x.to?.slice(1) || '', i: x.card && x.card.length === 4 ? 'clip' : 'card', fresh: true }; renderSheet(); }, scanCam(d) { S.sheet.cam = d.v; renderSheet(); },
@@ -194,13 +196,13 @@ scanDel(d) { const p = Z.pages.find(q => q.k === d.v); p.gone = !p.gone; keep(p)
       const p = cur(), n = left(p.items);
       if (!camKnown(p.items)) { if (tabOf(item('cam')) !== Z.tab) seen(natural(item('cam'))); Z.sel = 'cam'; render(); document.querySelector('[data-it=cam]')?.scrollIntoView({ block: 'center' }); return toast('先選是哪一台攝影機'); }
       if (n && Z.sure !== `put${p.k}${n}`) { Z.sure = `put${p.k}${n}`; const f = p.items.filter(x => x.kind === 'file' && !x.drop && !x.ok && !x.done).length; return toast(`還有 ${n} 格沒確認。再按一次就放進去，沒確認的會留空白${f ? `，${f} 條檔號不建 Take、寫在備註` : ''}`); }
-      const r = build(p.items, { project: S.set.project, recorder: S.set.recorder, device: S.set.device, cfg: cfgOf(), photoId: p.id }); p.shotId = r.shot.id; p.gone = false; keep(p); Z.id = null; S.view = 'scan'; // 先記這一頁：中間斷電也不會放兩次
+      const r = build(p.items, { project: S.set.project, recorder: S.set.recorder, device: S.set.device, cfg: cfgOf(), photoId: p.id }); p.shotId = r.shot.id; p.gone = false; Z.sure = ''; keep(p); Z.id = null; S.view = 'scan'; // 先記這一頁：中間斷電也不會放兩次
       commit(`${M.sceneLabel(r.shot)} 放進場記表`, r.shot.id, () => { S.shots.push(r.shot); S.takes.push(...r.takes); r.shot.updatedAt++; M.bumpRoll(roll(), projTakes()); });
       if (r.lost) toast(`放進去了。有 ${r.lost} 條檔號看不清，寫在備註裡`); else if (r.split) toast('放進去了。A、B 機的條數不一樣，所以分開記');
     },
   });
   // 打字時馬上存，但不重畫：重畫會讓正要按的按鈕不見
-  document.addEventListener('input', e => { const id = e.target.dataset?.scan; if (!id || !cur()) return; const x = item(id); Object.assign(x, { v: e.target.value.trim(), ok: false, subs: [], alt: [], on: true }); e.target.closest('.si').querySelector('.subs')?.remove(); // 打過字，候選字的位置就不準了
+  document.addEventListener('input', e => { const id = e.target.dataset?.scan; if (!id || !cur()) return; grow(e.target); const x = item(id); Object.assign(x, { v: e.target.value.trim(), ok: false, subs: [], alt: [], on: true }); e.target.closest('.si').querySelector('.subs')?.remove(); // 打過字，候選字的位置就不準了
      x.done = !x.v.includes('□'); clearTimeout(Z.t); Z.t = setTimeout(keep, 250, cur()); });
   document.addEventListener('change', e => { if (e.target.id === 'scanFile') { const f = [...e.target.files]; e.target.value = ''; read(f); } if (e.target.dataset?.scan && cur()) { clearTimeout(Z.t); keep(cur()); S.stale = true; setTimeout(paintLater, 60); } }); // 等游標到了下一格再決定要不要重畫
   return { vScan, vPage, fill, rename(a, b) { const l = Z.pages.filter(p => p.project === a); l.forEach(p => { p.project = b; }); return l; }, rows: () => Z.pages, back: s => s.undone && s.photos.length < 2 && !s.cams.some(c => c.ink) && S.takes.every(t => t.shotId !== s.id || t.undone) && !S.snaps.some(x => x.txt?.shotId === s.id || x.inkb?.shotId === s.id || x.shot?.id === s.id) && Z.pages.some(p => s.photos.some(x => x.id === p.id)), /* 放進去後什麼都沒加、又復原掉的匯入：那一頁已經回到等你核對，不用再列在回收區 */ waiting: () => mine().filter(p => !p.gone && !put(p)).length, load(kv) { const b = kv.find(x => x.k === 'scanbusy'); if (b && !Z.busy) { Z.err = `上次還沒讀完就關掉了：${b.names.join('、')}。讀好的都在下面，少的那幾頁再選一次。`; } Z.pages = kv.filter(x => x.k.startsWith('scan:')).sort((a, b) => a.at - b.at); }, cur };

@@ -6,6 +6,7 @@ import { fromFile, fromCanvas, makeThumb, loadImg, annotator, inkCanvas, MAXH } 
 import { audit, dupShots, planMerge, applyMerge, openItems, undecided, pairKey, sameName, strokeKey } from './merge.js';
 import { buildReport } from './report.js';
 import { makeXlsx, checkXlsx } from './xlsx.js';
+import { scanUi } from './scanui.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -44,7 +45,7 @@ function persist(put, del) {
 }
 const save = (put, del) => persist(put, del).catch(() => {});
 async function retrySave() {
-  try { await persist({ shots: S.shots, takes: S.takes, snapshots: S.snaps, kv: [S.set, S.rolls, S.backed, S.projs, S.apart, ...S.docs] }); S.saveErr = ''; bars(); toast('都存好了'); } catch { toast('還是存不進去。先匯出備份，再清出空間。'); }
+  try { await persist({ shots: S.shots, takes: S.takes, snapshots: S.snaps, kv: [S.set, S.rolls, S.backed, S.projs, S.apart, ...S.docs, ...scan.rows()] }); S.saveErr = ''; bars(); toast('都存好了'); } catch { toast('還是存不進去。先匯出備份，再清出空間。'); }
 }
 const saveSet = () => save({ kv: [S.set] });
 
@@ -103,7 +104,7 @@ function undo() {
   });
   b.ids.forEach((id, i) => {
     const k = S.shots.findIndex(s => s.id === id), was = b.shots[i], cs = S.shots[k];
-    if (!was) { cs.deletedAt = now; return; }
+    if (!was) { cs.deletedAt = now; if (cs.paper) cs.undone = true; return; }
     // 復原掉的照片和手寫也留在回收區
     // （合成一張帶進來的不用留，原本那張場記表就有）
     for (const p of cs.photos) if (!was.photos.some(x => x.id === p.id) && !b.shots.some(o => o && o !== was && o.photos.some(x => x.id === p.id))) was.photos.push({ ...p, deletedAt: p.deletedAt || now });
@@ -159,12 +160,12 @@ const unBacked = day => S.shots.filter(s => s.project === S.set.project && (!day
 function render() {
   S.stale = false; applyZoom();
   inkPad?.finish(); // 筆還沒放開也先存
-  const spot = `${S.view}/${S.shotId}`, stay = S.spot === spot; S.spot = spot; // 換到另一顆就從最上面開始
+  const spot = `${S.view}/${S.shotId}/${S.scan.id || ''}`, stay = S.spot === spot; S.spot = spot; // 換到另一顆就從最上面開始
   const keep = {}; document.querySelectorAll('[data-scroll]').forEach(e => { keep[e.dataset.scroll] = [e.scrollTop, e.scrollLeft]; });
   document.documentElement.dataset.theme = S.set.theme;
-  $('#view').innerHTML = !S.set.project && S.view !== 'backup' ? vSetup() : S.view === 'shot' && shot() ? vShot() : S.view === 'backup' ? vBackup() : S.view === 'more' ? vMore() : S.view === 'merge' ? vMerge() : S.view === 'pair' ? vPair() : S.view === 'projects' ? vProjects() : S.view === 'cams' ? vCams() : S.view === 'day' && S.dir ? vDay() : S.view === 'doc' && doc() ? vDoc() : vHome();
-  document.querySelectorAll('[data-scroll]').forEach(e => { [e.scrollTop, e.scrollLeft] = (stay || !['L', 'C', 'strip'].includes(e.dataset.scroll) ? keep[e.dataset.scroll] : null) || [0, 0]; });
-  mountInk(); bars(); renderSheet(); fillImgs(); status();
+  $('#view').innerHTML = !S.set.project && S.view !== 'backup' ? vSetup() : S.view === 'shot' && shot() ? vShot() : S.view === 'backup' ? vBackup() : S.view === 'more' ? vMore() : S.view === 'merge' ? vMerge() : S.view === 'pair' ? vPair() : S.view === 'projects' ? vProjects() : S.view === 'cams' ? vCams() : S.view === 'scanp' && scan.cur() ? scan.vPage() : ['scan', 'scanp'].includes(S.view) ? scan.vScan() : S.view === 'day' && S.dir ? vDay() : S.view === 'doc' && doc() ? vDoc() : vHome();
+  document.querySelectorAll('[data-scroll]').forEach(e => { [e.scrollTop, e.scrollLeft] = (stay || !['L', 'C', 'strip', 'spl', 'spr'].includes(e.dataset.scroll) ? keep[e.dataset.scroll] : null) || [0, 0]; });
+  mountInk(); bars(); renderSheet(); fillImgs(); scan.fill(); status();
 }
 
 function vSetup() {
@@ -221,7 +222,7 @@ const bkBtn = () => { const n = unBacked(); return `<button class="btn" data-act
 const whoBtn = () => `<button class="chip" data-act="who">記錄者：<b>${esc(S.set.recorder || '未填')}</b></button>`;
 function vHome() {
   return top(`<button class="btn" data-act="go" data-v="projects">‹ 專案</button>${zoomBtn}`, `<b class="ttl">${esc(S.set.project)}</b><small id="st"></small>`, `${undoBtn()}${bkBtn()}`)
-  + `<div class="home" data-scroll="home">${pendBox(pend())}${dupBox(dups())}<div class="chips tools">${whoBtn()}<button class="chip" data-act="go" data-v="cams">攝影機設定${camSummary()}</button><button class="chip" data-act="go" data-v="merge">合併、匯出 Excel${mergeDot()}</button><button class="chip" data-act="go" data-v="more">設定、回收區</button></div>
+  + `<div class="home" data-scroll="home">${pendBox(pend())}${dupBox(dups())}<div class="chips tools">${whoBtn()}<button class="chip" data-act="go" data-v="cams">攝影機設定${camSummary()}</button><button class="chip" data-act="go" data-v="merge">合併、匯出 Excel${mergeDot()}</button><button class="chip" data-act="go" data-v="scan">讀手寫場記表</button><button class="chip" data-act="go" data-v="more">設定、回收區</button></div>
 ${finder(mineShots(), statusCache())}<div id="results">${results()}</div></div>
 <footer class="dock"><button class="btn pri big" data-act="newDir">＋ 新劇中內容／日期</button></footer>`;
 }
@@ -343,7 +344,7 @@ function vBackup() {
   const days = [...new Set([...mineShots(), ...docRows().filter(d => d.type === 'doc')].map(s => s.date))].sort().reverse(), pics = S.shots.reduce((a, s) => a + s.photos.length, 0);
   return top(`<button class="btn" data-act="go" data-v="home">‹ ${setup ? '返回' : '清單'}</button>`, '<b class="ttl">備份與還原</b><small id="st"></small>', '')
   + `<div class="home pg" data-scroll="bk">${setup ? '' : `<h2>匯出</h2><p>${n ? `有 <b>${n}</b> 份還沒備份（場記表、備註、攝影機設定）。` : '目前的紀錄都匯出過了。'}${S.backed.at ? `上次匯出：${esc(new Date(S.backed.at).toLocaleString('zh-TW', { hour12: false }))}` : '還沒匯出過。'}</p>
-${!b ? `<div class="row"><button class="btn pri" data-act="mkBackup" data-v="all">備份全部</button></div>${pics > 400 ? `<p class="warn">照片有 ${pics} 張，一次全部匯出可能會失敗。建議用下面的，一天一天匯出。</p>` : ''}${days.length ? `<p>只匯出其中一天，AirDrop 交檔用這個：</p><div class="chips lg">${days.map(d => `<button class="chip" data-act="mkBackup" data-v="${d}">${d === M.localDate() ? '今天' : esc(d.slice(5).replace('-', '/'))}　${mineShots().filter(s => s.date === d).length} 顆${unBacked(d) ? '' : '　已匯出'}</button>`).join('')}</div>` : ''}`
+${!b ? `<div class="row"><button class="btn pri" data-act="mkBackup" data-v="all">備份全部</button></div>${pics > 400 ? `<p class="warn">照片有 ${pics} 張，一次全部匯出可能會失敗。建議用下面的，一天一天匯出。</p>` : ''}${scan.waiting() ? `<p class="mute">還有 ${scan.waiting()} 頁手寫在等你核對，放進場記表之後才會進備份。</p>` : ''}${days.length ? `<p>只匯出其中一天，AirDrop 交檔用這個：</p><div class="chips lg">${days.map(d => `<button class="chip" data-act="mkBackup" data-v="${d}">${d === M.localDate() ? '今天' : esc(d.slice(5).replace('-', '/'))}　${mineShots().filter(s => s.date === d).length} 顆${unBacked(d) ? '' : '　已匯出'}</button>`).join('')}</div>` : ''}`
     : b.busy ? `<p class="busy">整理照片 ${b.i} / ${b.n}</p>` : b.err ? `<div class="warn">${esc(b.err)}</div><div class="row"><button class="btn" data-act="bkReset">返回</button>${b.lost ? `<button class="btn pri" data-act="mkBackup" data-v="${esc(b.scope)}" data-lost="${b.lost}">照樣匯出，註明少了 ${b.lost} 張</button>` : ''}</div>`
       : `<div class="ready"><b>${esc(b.name)}</b><span>${b.shots} 顆鏡頭、${b.takes} 筆 Take、${b.photos} 張照片${b.docs ? `、${b.docs} 份備註` : ''}${b.cfgs ? `、${b.cfgs} 個專案的攝影機設定` : ''}${b.lostN ? `（另外 ${b.lostN} 張讀不到）` : ''}，${(b.file.size / 1048576).toFixed(1)} MB</span><div class="row"><button class="btn pri" data-act="share">AirDrop 或存到「檔案」</button><button class="btn ghost" data-act="bkReset">不要了</button></div>${b.done ? '<p class="alldone">已送出。建議用下面的「選備份檔」打開它檢查一次。</p>' : ''}</div>`}
 <p class="mute">刪除圖示會連資料一起刪掉。收工前一定要匯出一份到別的地方。</p>`}
@@ -362,7 +363,7 @@ const zoomRow = () => `<div class="chips lg"><button class="chip" data-act="zoom
 function vMore() {
   const bin = S.snaps.filter(inBin);
   const dd = S.docs.filter(d => d.deletedAt && d.type === 'doc');
-  const del = S.shots.filter(s => s.deletedAt), dt = S.takes.filter(t => t.deletedAt && !S.shots.find(s => s.id === t.shotId)?.deletedAt && !(t.copyOf && S.takes.some(x => x !== t && !x.deletedAt && ((x.id === t.copyOf && !shotOf(x.shotId)?.mergedInto) || (x.shotId === t.shotId && x.copyOf === t.copyOf))))), dp = S.shots.filter(s => !s.deletedAt).flatMap(s => s.photos.filter(p => p.deletedAt).map(p => ({ s, p }))), pli = ({ s, p }) => `<li><span class="tp">${thumb(p)}${esc(M.sceneLabel(s))} ${p.old ? '改之前的手寫' : '的照片'}</span><button class="btn" data-act="restorePhoto" data-s="${s.id}" data-id="${p.id}">救回</button></li>`, dold = dp.filter(x => x.p.old);
+  const del = S.shots.filter(s => s.deletedAt && !scan.back(s)), dt = S.takes.filter(t => t.deletedAt && !S.shots.find(s => s.id === t.shotId)?.deletedAt && !(t.copyOf && S.takes.some(x => x !== t && !x.deletedAt && ((x.id === t.copyOf && !shotOf(x.shotId)?.mergedInto) || (x.shotId === t.shotId && x.copyOf === t.copyOf))))), dp = S.shots.filter(s => !s.deletedAt).flatMap(s => s.photos.filter(p => p.deletedAt).map(p => ({ s, p }))), pli = ({ s, p }) => `<li><span class="tp">${thumb(p)}${esc(M.sceneLabel(s))} ${p.old ? '改之前的手寫' : '的照片'}</span><button class="btn" data-act="restorePhoto" data-s="${s.id}" data-id="${p.id}">救回</button></li>`, dold = dp.filter(x => x.p.old);
   return top(`<button class="btn" data-act="go" data-v="home">‹ <b>${esc(S.set.project)}</b></button>`, '<b class="ttl">設定</b><small id="st"></small>', '')
   + `<div class="home pg" data-scroll="more"><h2>專案</h2><div class="chips"><button class="chip" data-act="go" data-v="projects">換專案或開新專案</button><button class="chip" data-act="go" data-v="cams">攝影機設定</button><button class="chip" data-act="renProj">改「${esc(S.set.project)}」的名字</button></div>
 <h2>頁面大小</h2>${zoomRow()}
@@ -390,7 +391,7 @@ function renderSheet() {
   if (!h) { el.innerHTML = ''; return; }
   const old = el.querySelector('.panel')?.scrollTop || 0;
   el.innerHTML = `<div class="back" data-act="close"></div><div class="panel p-${h.type}" role="dialog" aria-modal="true">${sheets[h.type](h)}</div>`;
-  const p = el.querySelector('.panel'); p.scrollTop = old; fillImgs();
+  const p = el.querySelector('.panel'); p.scrollTop = old; fillImgs(); scan.fill();
 }
 const head = (t, sub = '', x = '取消') => `<div class="ph0"><h2>${t}</h2>${sub ? `<small>${sub}</small>` : ''}<button class="btn ghost" data-act="cancel">${x}</button></div>`;
 const camList = l => shot().cams.map(c => c.name).filter(n => l.includes(n)).join('、');
@@ -459,7 +460,7 @@ ${h.edit ? `<button class="btn ghost" data-act="delShot">刪除這顆鏡頭</but
   take(h) {
     const s = shot(), t = S.takes.find(x => x.id === h.id), cs = Object.entries(t.cams);
     const add = t.kind === 'hdri' ? [] : s.cams.filter(c => !t.cams[c.name]);
-    return `${head(esc(takeName(t)), `${esc(t.by || '')}　${esc(new Date(t.at).toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }))}`, '關閉')}
+    return `${head(esc(takeName(t)), `${esc(t.by || '')}　${esc(new Date(t.at).setHours(0, 0, 0, 0) > t.at - 1000 ? '手寫匯入' : new Date(t.at).toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }))}`, '關閉')}
 ${t.kind === 'hdri' ? `<label>HDRI 檔號（可不填）<input id="hdriFile" autocomplete="off" value="${esc(t.hdriFile)}"></label>` : ''}
 ${cs.map(([n, c]) => `<div class="tc"><div class="row"><b>${esc(n)} 機</b><button class="btn" data-act="takeFile" data-cam="${esc(n)}">${esc(filled(c.clip) ? M.fileName(n, c) : '填檔號')}</button>${t.kind === 'take' ? `<div class="seg res">${RESULTS.map(r => `<button class="${c.result === r ? `on ${resCls(r)}` : ''}" data-act="res" data-cam="${esc(n)}" data-v="${r}">${r}</button>`).join('')}</div>` : ''}</div>
 <div class="row wrap">${Object.keys(c.diff).map(k => `<button class="chip on" data-act="field" data-l="take" data-cam="${esc(n)}" data-f="${k}">${esc(M.diffText({ [k]: c.diff[k] }))}</button>`).join('')}<button class="chip" data-act="pickDiff" data-cam="${esc(n)}">${h.pd === n ? '選要改的設定：' : '這條的設定不一樣'}</button>${h.pd === n ? CAM_FIELDS.filter(f => f.id !== 'board').map(f => `<button class="chip" data-act="field" data-l="take" data-cam="${esc(n)}" data-f="${f.id}">${esc(f.short || f.label)}</button>`).join('') : ''}</div></div>`).join('')}
@@ -532,7 +533,7 @@ function press(k) {
   let v = String(h[slot] ?? '');
   if (k === '⌫') v = h.fresh ? '' : v.slice(0, -1);
   else if (k === '±') v = v.startsWith('-') ? v.slice(1) : `-${v}`;
-  else { if (h.fresh) v = ''; if (k === '.' && v.includes('.')) return; v += k; if (h.type === 'file' || h.type === 'no') v = String(Number(v)).slice(0, 4); if (v.length > 8) return; }
+  else { if (h.fresh) v = ''; if (k === '.' && v.includes('.')) return; v += k; if (['file', 'no', 'scanf'].includes(h.type)) v = String(Number(v)).slice(0, 4); if (v.length > 8) return; }
   h[slot] = v; h.fresh = false;
   renderSheet();
 }
@@ -817,8 +818,8 @@ const auditNow = () => audit(mineShots(), S.takes, S.apart.v);
 const mergeDot = () => { const n = auditNow().pairs.length; return n ? `<i class="dot">${n}</i>` : ''; };
 // 同一個人記了好幾張，用先後分；三張以上也分得出是第幾張
 const whoOf = (s, other, gs = pendGroups(pend())) => {
-  const n = s.recorder || '沒寫名字', same = [...(gs.find(g => g.has(s)) || [s, other])].filter(x => x && (x.recorder || '沒寫名字') === n && !x.importOf === !s.importOf).sort((x, y) => x.createdAt - y.createdAt || (x.importOf && y.importOf ? x.updatedAt - y.updatedAt : 0) || (x.id < y.id ? -1 : 1)), no = same.length > 1 ? `第${'一二三四五六七八九'[same.indexOf(s)] || ` ${same.indexOf(s) + 1} `}張` : '';
-  return s.importOf ? `${n}（後來收到的${no && `，${no}`}）` : no ? `${n}（${no}）` : n;
+  const pp = x => (x.paper ? '手寫匯入' : ''), n = s.recorder || '沒寫名字', same = [...(gs.find(g => g.has(s)) || [s, other])].filter(x => x && (x.recorder || '沒寫名字') === n && !x.importOf === !s.importOf && pp(x) === pp(s)).sort((x, y) => x.createdAt - y.createdAt || (x.importOf && y.importOf ? x.updatedAt - y.updatedAt : 0) || (x.id < y.id ? -1 : 1)), no = same.length > 1 ? `第${'一二三四五六七八九'[same.indexOf(s)] || ` ${same.indexOf(s) + 1} `}張` : '';
+  const l = [pp(s), s.importOf && '後來收到的', no].filter(Boolean); return l.length ? `${n}（${l.join('，')}）` : n;
 };
 function vMerge() {
   const a = auditNow(), gs = pendGroups(a.pairs), x = S.xls, days = [...new Set(a.shots.map(s => s.date))].sort().reverse(), by = new Map(); a.shots.forEach(s => { const n = s.recorder || '沒寫名字'; by.set(n, (by.get(n) || 0) + 1); });
@@ -992,7 +993,7 @@ const act = {
   camOn(d) { const h = S.sheet, p = h.pend; S.sheet = null; commit(`${h.cam} 機`, S.shotId, () => { const c = shot().cams.find(x => x.name === h.cam); c.on = d.v !== 'off'; if (d.v === 'once') c.once = true; else delete c.once; }, { quiet: true }); renderSheet(); if (p && shot().cams.some(c => c.on && !c.once)) log(p.kind, p.result); },
   fileOk() { fileOk(); }, fileDo(d) { fileOk(d.v); },
   logNoFile() { const h = S.sheet; S.sheet = null; log(h.pend.kind, h.pend.result, true); },
-  nextSlot() { const h = S.sheet, l = h.type === 'file' ? ['card', 'clip'] : ['ep', 'scene', 'shotNo']; h.i = l[(l.indexOf(h.i) + 1) % l.length]; h.fresh = true; renderSheet(); },
+  nextSlot() { const h = S.sheet, l = ['file', 'scanf'].includes(h.type) ? ['card', 'clip'] : ['ep', 'scene', 'shotNo']; h.i = l[(l.indexOf(h.i) + 1) % l.length]; h.fresh = true; renderSheet(); },
   nextNo() { S.sheet = { type: 'no', a: M.upcomingNo(shot(), live(S.shotId)), fresh: true }; renderSheet(); },
   takeNo() { const t = S.takes.find(x => x.id === S.sheet.id); S.sheet = { type: 'no', take: t.id, a: t.no, fresh: true, back: S.sheet }; renderSheet(); },
   noOk() { const h = S.sheet, n = Number(h.a); if (!n) return toast('先填號碼'); S.sheet = h.back || null; commit(`Take 號碼 ${n}`, S.shotId, () => { if (h.take) S.takes.find(x => x.id === h.take).no = n; else if (n === M.nextTakeNo(live(S.shotId))) delete shot().nextNo; else shot().nextNo = n; }); renderSheet(); },
@@ -1009,7 +1010,7 @@ const act = {
     S.set.project = n; S.set.projects = [...new Set(S.set.projects.map(p => (p === a ? n : p)))]; if (join) { M.bumpRoll(S.rolls.v[n] ||= {}, projTakes(n)); delete S.rolls.v[a]; } else if (S.rolls.v[a]) { S.rolls.v[n] = S.rolls.v[a]; delete S.rolls.v[a]; }
     const ds = S.docs.filter(d => d.project === a); ds.forEach(d => { d.project = n; }); if (S.projs.v[a]) { if (join) fillCfg(S.projs.v[n] ||= { cams: [] }, S.projs.v[a]); else S.projs.v[n] = S.projs.v[a]; delete S.projs.v[a]; }
     const bs = S.snaps.filter(x => x.cfg?.project === a); bs.forEach(x => { x.cfg.project = n; });
-    S.undo = []; S.sheet = null; save({ shots: list, snapshots: bs, kv: [S.set, S.rolls, S.projs, ...ds] }); render(); toast(join ? `已經併進「${n}」` : '改好了');
+    S.undo = []; S.sheet = null; save({ shots: list, snapshots: bs, kv: [S.set, S.rolls, S.projs, ...ds, ...scan.rename(a, n)] }); render(); toast(join ? `已經併進「${n}」` : '改好了');
   },
   take(d) { S.sheet = { type: 'take', id: d.id }; renderSheet(); },
   res(d) { const t = S.takes.find(x => x.id === S.sheet.id); commit(`${takeName(t)} 改成 ${d.v}`, S.shotId, () => { t.cams[d.cam].result = d.v; }); },
@@ -1068,6 +1069,7 @@ const act = {
   },
   update() { S.update.postMessage('go'); },
 };
+const scan = scanUi({ S, $, esc, toast, render, renderSheet, persist, save, commit, top, go, act, sheets, head, keypad, projTakes, roll, cfgOf, paintLater, undoBtn });
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   // iPad 點按鈕時文字框不會自己結束；先收好文字，復原才不會把別的動作一起帶走
@@ -1098,6 +1100,7 @@ async function loadAll() {
   shots.forEach(M.upShot); snaps.forEach(M.upSnap); kv.filter(x => /^(dir|doc):/.test(x.k)).forEach(M.upDoc);
   Object.assign(S, { shots, takes, snaps });
   S.drafts = kv.filter(x => x.k.startsWith('draft:'));
+  scan.load(kv);
   S.docs = kv.filter(x => x.k.startsWith('dir:') || x.k.startsWith('doc:'));
   for (const x of kv) { if (x.k === 'projs') { S.projs = x; for (const p of Object.keys(x.v)) x.v[p] = M.fixCfg(x.v[p]); } if (x.k === 'settings') S.set = { ...S.set, ...x }; if (x.k === 'apart') S.apart = x; if (x.k === 'rolls') S.rolls = x; if (x.k === 'backed') S.backed = x; }
   // 有鏡頭的專案一定要在清單上，不然會找不到

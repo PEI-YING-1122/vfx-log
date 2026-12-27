@@ -1,6 +1,7 @@
 這個資料夾是手寫辨識用的公開檔案，都可以免費使用和散布。
 - det.onnx、rec.onnx、chars.txt：PP-OCRv6 small（PaddleOCR），Apache License 2.0，https://github.com/PaddlePaddle/PaddleOCR ；ONNX 檔取自 RapidOCR，Apache License 2.0，https://github.com/RapidAI/RapidOCR
 - ort*.mjs、ort*.wasm：ONNX Runtime Web，MIT License，Copyright (c) Microsoft Corporation，https://github.com/microsoft/onnxruntime
+- cmaps/：Adobe CMap Resources（BSD 3-Clause，全文在 cmaps/LICENSE），由 PDF.js 附的檔案挑出中日文常用的
 - pdf*.mjs：PDF.js（Mozilla），Apache License 2.0，https://github.com/mozilla/pdf.js；openjpeg.wasm（OpenJPEG，BSD 2-Clause）、jbig2.wasm（PDFium JBIG2，BSD 3-Clause）、qcms_bg.wasm（QCMS，MIT）是它附的圖片解碼檔
 - js/trad.js 的字表：OpenCC，Apache License 2.0，https://github.com/BYVoid/OpenCC
 Apache License 2.0 全文：https://www.apache.org/licenses/LICENSE-2.0 ；MIT License 全文：https://opensource.org/license/mit

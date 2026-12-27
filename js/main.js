@@ -993,7 +993,7 @@ const act = {
   camOn(d) { const h = S.sheet, p = h.pend; S.sheet = null; commit(`${h.cam} 機`, S.shotId, () => { const c = shot().cams.find(x => x.name === h.cam); c.on = d.v !== 'off'; if (d.v === 'once') c.once = true; else delete c.once; }, { quiet: true }); renderSheet(); if (p && shot().cams.some(c => c.on && !c.once)) log(p.kind, p.result); },
   fileOk() { fileOk(); }, fileDo(d) { fileOk(d.v); },
   logNoFile() { const h = S.sheet; S.sheet = null; log(h.pend.kind, h.pend.result, true); },
-  nextSlot() { const h = S.sheet, l = ['file', 'scanf'].includes(h.type) ? ['card', 'clip'] : ['ep', 'scene', 'shotNo']; h.i = l[(l.indexOf(h.i) + 1) % l.length]; h.fresh = true; renderSheet(); },
+  nextSlot() { const h = S.sheet, l = h.type === 'scanf' ? ['card', 'clip', 'to'] : h.type === 'file' ? ['card', 'clip'] : ['ep', 'scene', 'shotNo']; h.i = l[(l.indexOf(h.i) + 1) % l.length]; h.fresh = true; renderSheet(); },
   nextNo() { S.sheet = { type: 'no', a: M.upcomingNo(shot(), live(S.shotId)), fresh: true }; renderSheet(); },
   takeNo() { const t = S.takes.find(x => x.id === S.sheet.id); S.sheet = { type: 'no', take: t.id, a: t.no, fresh: true, back: S.sheet }; renderSheet(); },
   noOk() { const h = S.sheet, n = Number(h.a); if (!n) return toast('先填號碼'); S.sheet = h.back || null; commit(`Take 號碼 ${n}`, S.shotId, () => { if (h.take) S.takes.find(x => x.id === h.take).no = n; else if (n === M.nextTakeNo(live(S.shotId))) delete shot().nextNo; else shot().nextNo = n; }); renderSheet(); },

@@ -147,3 +147,9 @@ details.in>summary{font-weight:500;color:var(--mute);font-size:15.5px}details la
 .w900 .sp{grid-template-columns:1fr;grid-template-rows:36% 1fr}.w900 .spr{border-left:0;border-top:1px solid var(--line)}
 .spg small{display:block;padding:0 12px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.spg>.btn:not(.ghost){width:100%}
 .gapb{margin-bottom:12px}
+/* 示範版 */
+.demo h1 small{margin-left:.5em;font-size:18px;font-weight:600;color:var(--mut,inherit);opacity:.7}.demo h2{font-size:20px;margin-top:10px}.demo ul{display:grid;gap:8px;padding:0;list-style:none}.demo li{display:grid;grid-template-columns:11em 1fr;gap:12px}.setup.demo{max-height:100%;overflow:auto;width:100%}:root.w680 .demo li{grid-template-columns:1fr;gap:0}:root.w680 .bar.demo{padding:4px 12px;font-size:14px}:root.w680 .bar.demo button{padding:2px 12px}
+/* 手機橫拿：太矮，上面的照片和機器列跟著捲走，只留下面的按鈕 */
+:root.h460 #view:has(.rec){display:block;overflow:auto}:root.h460 .fix+.cols{overflow:visible}:root.h460 .fix+.cols>.col{overflow:visible}:root.h460 .rec{position:sticky;bottom:0;z-index:2}:root.h460 .dock{padding:6px 14px calc(6px + env(safe-area-inset-bottom))}:root.h460 .rec{padding-top:12px}:root.h460 .now{margin-bottom:6px}:root.h460 .rb{min-height:44px}:root.h460 .dock .big{min-height:46px}:root.h460 .bar{padding:2px 14px;font-size:14px}:root.h460 .bar button{min-height:36px;padding:2px 12px}
+:root.w680 .extra{gap:6px}:root.w680 .extra .btn{padding-inline:10px;font-size:16px}:root.w680 .nno{font-size:22px}
+:root.h460 .panel .row.end{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));margin:0 -20px calc(-20px - env(safe-area-inset-bottom));padding:6px 20px calc(8px + env(safe-area-inset-bottom));z-index:1;pointer-events:none}:root.h460 .panel .row.end>*{pointer-events:auto}:root.h460.w680 .panel .row.end{background:var(--pan)}:root.h460 .keys button{min-height:40px}:root.h460 .panel .seg{margin-block:0 8px}:root.h460 .panel .val{min-height:52px}

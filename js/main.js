@@ -16,7 +16,7 @@ const S = {
   set: { k: 'settings', project: '', projects: [], recorder: '', recorders: [], device: '', theme: 'dark', zoom: 1, sortDir: 'new', sortShot: 'new', viewShot: 'grid', recents: {}, lastActive: 0 },
   rolls: { k: 'rolls', v: {} }, backed: { k: 'backed', v: {}, at: 0 }, projs: { k: 'projs', v: {} }, apart: { k: 'apart', v: [] },
   shots: [], takes: [], snaps: [], docs: [], view: 'home', shotId: null, dir: null, docId: null, flt: { q: '', st: '' }, cam: 'A', open: {}, sheet: null, chain: null, over: null, undo: [],
-  drafts: [], saving: 0, saveErr: '', askWho: false, offline: '', update: null, trial: false, installed: true, backup: null, restore: null, xls: null, pair: null, ink: { tool: 'pen', color: '#111111' },
+  drafts: [], saving: 0, saveErr: '', askWho: false, offline: '', update: null, trial: false, demo: null, installed: true, backup: null, restore: null, xls: null, pair: null, ink: { tool: 'pen', color: '#111111' },
 };
 const shotOf = id => S.shots.find(s => s.id === id);
 const shot = () => S.shots.find(s => s.id === S.shotId);
@@ -41,7 +41,7 @@ function persist(put, del) {
   S.saving++; status();
   const p = queue.then(() => DB.write(data, del));
   queue = p.catch(() => {});
-  return p.then(() => { S.saving--; status(); }, e => { S.saving--; S.saveErr = e?.name === 'QuotaExceededError' ? 'iPad 空間不足' : (e?.message || '寫入失敗'); bars(); throw e; });
+  return p.then(() => { S.saving--; status(); }, e => { S.saving--; S.saveErr = e?.name === 'QuotaExceededError' ? (S.demo ? '空間不足' : 'iPad 空間不足') : (e?.message || '寫入失敗'); bars(); throw e; });
 }
 const save = (put, del) => persist(put, del).catch(() => {});
 async function retrySave() {
@@ -139,12 +139,13 @@ function toast(msg) {
 }
 
 /* ---------- 頂端提示 ---------- */
-function status() { const el = $('#st'); if (el) el.textContent = S.saveErr ? '沒存進去' : S.saving || noteT ? '存檔中…' : '已存在這台 iPad'; }
+function status() { const el = $('#st'); if (el) el.textContent = S.saveErr ? '沒存進去' : S.saving || noteT ? '存檔中…' : S.demo ? '已存好' : '已存在這台 iPad'; }
 function bars() {
   const b = [];
   if (S.saveErr) b.push(`<div class="bar bad"><span><b>剛才的紀錄沒有存進去。</b>${esc(S.saveErr)}。不要關閉工具。</span><button data-act="retry">再存一次</button><button data-act="go" data-v="backup">先匯出備份</button></div>`);
   if (S.trial) b.push('<div class="bar"><span>試用版：可以操作和計時，但不能離線，資料不保證保留。不要記正式資料。</span></div>');
-  if (S.askWho) b.push(`<div class="bar"><span>現在還是 <b>${esc(S.set.recorder || '未填')}</b> 在記嗎？</span><button data-act="whoYes">是</button><button data-act="who">換人</button></div>`);
+  if (S.demo && S.view !== 'demo') b.push('<div class="bar demo"><span>示範版，內容是編的，可以隨便改。</span><button data-act="go" data-v="demo">回說明</button></div>');
+  if (S.askWho && !S.demo) b.push(`<div class="bar"><span>現在還是 <b>${esc(S.set.recorder || '未填')}</b> 在記嗎？</span><button data-act="whoYes">是</button><button data-act="who">換人</button></div>`);
   if (S.drafts.length && !S.over) b.push(`<div class="bar"><span>有 ${S.drafts.length} 張手寫還沒存完。</span><button data-act="draftOpen">打開</button></div>`);
   if (S.update) b.push('<div class="bar"><span>有新版本，手上的紀錄不受影響。</span><button data-act="update">更新</button></div>');
   $('#bars').innerHTML = b.join('');
@@ -163,11 +164,14 @@ function render() {
   const spot = `${S.view}/${S.shotId}/${S.scan.id || ''}`, stay = S.spot === spot; S.spot = spot; // 換到另一顆就從最上面開始
   const keep = {}; document.querySelectorAll('[data-scroll]').forEach(e => { keep[e.dataset.scroll] = [e.scrollTop, e.scrollLeft]; });
   document.documentElement.dataset.theme = S.set.theme;
-  $('#view').innerHTML = !S.set.project && S.view !== 'backup' ? vSetup() : S.view === 'shot' && shot() ? vShot() : S.view === 'backup' ? vBackup() : S.view === 'more' ? vMore() : S.view === 'merge' ? vMerge() : S.view === 'pair' ? vPair() : S.view === 'projects' ? vProjects() : S.view === 'cams' ? vCams() : S.view === 'scanp' && scan.cur() ? scan.vPage() : ['scan', 'scanp'].includes(S.view) ? scan.vScan() : S.view === 'day' && S.dir ? vDay() : S.view === 'doc' && doc() ? vDoc() : vHome();
+  $('#view').innerHTML = S.demo && S.view === 'demo' ? S.demo.vDemo() : !S.set.project && S.view !== 'backup' ? vSetup() : S.view === 'shot' && shot() ? vShot() : S.view === 'backup' ? vBackup() : S.view === 'more' ? vMore() : S.view === 'merge' ? vMerge() : S.view === 'pair' ? vPair() : S.view === 'projects' ? vProjects() : S.view === 'cams' ? vCams() : S.view === 'scanp' && scan.cur() ? scan.vPage() : ['scan', 'scanp'].includes(S.view) ? scan.vScan() : S.view === 'day' && S.dir ? vDay() : S.view === 'doc' && doc() ? vDoc() : vHome();
+  if (!stay) $('#view').scrollTop = 0; // 手機橫拿時是整頁一起捲
   document.querySelectorAll('[data-scroll]').forEach(e => { [e.scrollTop, e.scrollLeft] = (stay || !['L', 'C', 'strip', 'spl', 'spr'].includes(e.dataset.scroll) ? keep[e.dataset.scroll] : null) || [0, 0]; });
   mountInk(); bars(); renderSheet(); fillImgs(); scan.fill(); status();
 }
 
+// 示範版可能在電腦或別家手機上開
+const shareTxt = () => (S.demo ? '下載檔案' : 'AirDrop 或存到「檔案」');
 function vSetup() {
   if (!S.installed) return `<section class="setup"><h1>先把特效場記加到主畫面</h1><p>加到主畫面後才能離線使用，資料也才會留住。</p>
 <ol><li>按 Safari 上方的「分享」按鈕（方框加向上箭頭）。</li><li>選「加入主畫面」，再按「加入」。</li><li>關掉這一頁，從主畫面的圖示打開。</li></ol>
@@ -344,10 +348,10 @@ function vBackup() {
   const days = [...new Set([...mineShots(), ...docRows().filter(d => d.type === 'doc')].map(s => s.date))].sort().reverse(), pics = S.shots.reduce((a, s) => a + s.photos.length, 0);
   return top(`<button class="btn" data-act="go" data-v="home">‹ ${setup ? '返回' : '清單'}</button>`, '<b class="ttl">備份與還原</b><small id="st"></small>', '')
   + `<div class="home pg" data-scroll="bk">${setup ? '' : `<h2>匯出</h2><p>${n ? `有 <b>${n}</b> 份還沒備份（場記表、備註、攝影機設定）。` : '目前的紀錄都匯出過了。'}${S.backed.at ? `上次匯出：${esc(new Date(S.backed.at).toLocaleString('zh-TW', { hour12: false }))}` : '還沒匯出過。'}</p>
-${!b ? `<div class="row"><button class="btn pri" data-act="mkBackup" data-v="all">備份全部</button></div>${pics > 400 ? `<p class="warn">照片有 ${pics} 張，一次全部匯出可能會失敗。建議用下面的，一天一天匯出。</p>` : ''}${scan.waiting() ? `<p class="mute">還有 ${scan.waiting()} 頁手寫在等你核對，放進場記表之後才會進備份。</p>` : ''}${days.length ? `<p>只匯出其中一天，AirDrop 交檔用這個：</p><div class="chips lg">${days.map(d => `<button class="chip" data-act="mkBackup" data-v="${d}">${d === M.localDate() ? '今天' : esc(d.slice(5).replace('-', '/'))}　${mineShots().filter(s => s.date === d).length} 顆${unBacked(d) ? '' : '　已匯出'}</button>`).join('')}</div>` : ''}`
+${!b ? `<div class="row"><button class="btn pri" data-act="mkBackup" data-v="all">備份全部</button></div>${pics > 400 ? `<p class="warn">照片有 ${pics} 張，一次全部匯出可能會失敗。建議用下面的，一天一天匯出。</p>` : ''}${scan.waiting() ? `<p class="mute">還有 ${scan.waiting()} 頁手寫在等你核對，放進場記表之後才會進備份。</p>` : ''}${days.length ? `<p>只匯出其中一天，${S.demo ? '交給合併的人用這個' : 'AirDrop 交檔用這個'}：</p><div class="chips lg">${days.map(d => `<button class="chip" data-act="mkBackup" data-v="${d}">${d === M.localDate() ? '今天' : esc(d.slice(5).replace('-', '/'))}　${mineShots().filter(s => s.date === d).length} 顆${unBacked(d) ? '' : '　已匯出'}</button>`).join('')}</div>` : ''}`
     : b.busy ? `<p class="busy">整理照片 ${b.i} / ${b.n}</p>` : b.err ? `<div class="warn">${esc(b.err)}</div><div class="row"><button class="btn" data-act="bkReset">返回</button>${b.lost ? `<button class="btn pri" data-act="mkBackup" data-v="${esc(b.scope)}" data-lost="${b.lost}">照樣匯出，註明少了 ${b.lost} 張</button>` : ''}</div>`
-      : `<div class="ready"><b>${esc(b.name)}</b><span>${b.shots} 顆鏡頭、${b.takes} 筆 Take、${b.photos} 張照片${b.docs ? `、${b.docs} 份備註` : ''}${b.cfgs ? `、${b.cfgs} 個專案的攝影機設定` : ''}${b.lostN ? `（另外 ${b.lostN} 張讀不到）` : ''}，${(b.file.size / 1048576).toFixed(1)} MB</span><div class="row"><button class="btn pri" data-act="share">AirDrop 或存到「檔案」</button><button class="btn ghost" data-act="bkReset">不要了</button></div>${b.done ? '<p class="alldone">已送出。建議用下面的「選備份檔」打開它檢查一次。</p>' : ''}</div>`}
-<p class="mute">刪除圖示會連資料一起刪掉。收工前一定要匯出一份到別的地方。</p>`}
+      : `<div class="ready"><b>${esc(b.name)}</b><span>${b.shots} 顆鏡頭、${b.takes} 筆 Take、${b.photos} 張照片${b.docs ? `、${b.docs} 份備註` : ''}${b.cfgs ? `、${b.cfgs} 個專案的攝影機設定` : ''}${b.lostN ? `（另外 ${b.lostN} 張讀不到）` : ''}，${(b.file.size / 1048576).toFixed(1)} MB</span><div class="row"><button class="btn pri" data-act="share">${shareTxt()}</button><button class="btn ghost" data-act="bkReset">不要了</button></div>${b.done ? '<p class="alldone">已送出。建議用下面的「選備份檔」打開它檢查一次。</p>' : ''}</div>`}
+<p class="mute">${S.demo ? '示範版的備份檔只是範例，不要放進正式版。' : '刪除圖示會連資料一起刪掉。收工前一定要匯出一份到別的地方。'}</p>`}
 <h2>${r?.total > 1 ? `第 ${r.no} 份，共 ${r.total} 份` : '收別人的檔案、還原或檢查備份'}</h2>${!r ? '<p>可以一次選好幾份。每一份都先比對，按下「還原」前不會改任何東西。</p><label class="btn">選備份檔<input type="file" accept=".zip,application/zip" id="restoreFile" multiple></label>'
     : r.busy ? `<p class="busy">讀取照片 ${r.i} / ${r.n}</p>` : r.err ? `<div class="warn"><b>沒有還原，原本的資料沒有動。</b><br>${esc(r.err)}</div><button class="btn" data-act="rsReset">${r.rest?.length ? '下一份' : '返回'}</button>`
       : `<div class="ready"><b>${esc(r.doc.project || '')}</b><span>${esc(r.doc.recorder || '')}　${esc(new Date(r.doc.exportedAt).toLocaleString('zh-TW', { hour12: false }))} 匯出，${r.doc.shots.length} 顆鏡頭、${r.doc.takes.length} 筆 Take、${r.doc.photos.length} 張照片${r.nd ? `、${r.nd} 份備註` : ''}，${r.doc.lost?.length ? `<b>匯出時就少了 ${r.doc.lost.length} 張照片</b>` : '內容完整'}。</span>
@@ -808,7 +812,7 @@ async function doRestore() {
   try {
     await queue;
     await DB.write({ shots: take.map(d => d.shot), takes: take.flatMap(d => d.takes), photos: pics, snapshots: snaps, kv: [set, rolls, projs2, ...docs] }, { takes: gone });
-  } catch (e) { S.restore = { rest: r.rest, no: r.no, total: r.total, err: `寫入失敗（${e?.name === 'QuotaExceededError' ? 'iPad 空間不足' : e?.message || ''}）` }; return render(); }
+  } catch (e) { S.restore = { rest: r.rest, no: r.no, total: r.total, err: `寫入失敗（${e?.name === 'QuotaExceededError' ? (S.demo ? '空間不足' : 'iPad 空間不足') : e?.message || ''}）` }; return render(); }
   S.undo = [];
   await loadAll(); nextFile(true); const nd = docs.filter(d => d.type === 'doc').length; toast(`${both.length && !(cmp.fresh.length + swap.length) ? `${both.length} 顆等你比對` : `已還原 ${cmp.fresh.length + swap.length} 顆鏡頭${both.length ? `，${both.length} 顆等你比對` : ''}`}${free.length ? `，另外 ${free.length} 張放回清單，要再合一次` : ''}${pics.length ? `、${pics.length} 張照片` : ''}${nd ? `、${nd} 份備註` : ''}${moved ? `，切到「${set.project}」` : ''}`);
 }
@@ -834,7 +838,7 @@ ${a.files.length ? `<h2>檔號重複（${a.files.length}）</h2>${dupBox(a.files
 <h2>中間跳過的檔號（${a.gaps.length}）</h2>${a.gaps.length ? `<p class="mute">不一定是漏記，也可能那幾個檔沒有特效。</p><ul class="miss">${a.gaps.slice(0, 8).map(gapLi).join('')}</ul>${more(a.gaps, 8, gapLi)}` : '<p class="mute">沒有跳號。</p>'}
 <h2>匯出 Excel</h2>${!x ? `${a.pairs.length ? `<p class="warn">還有 ${a.pairs.length} 組重複沒決定。現在匯出的話，兩張都會列出來。</p>` : ''}${a.shots.length ? `<div class="row"><button class="btn pri" data-act="mkXls" data-v="all">匯出整個專案</button></div>${days.length > 1 ? `<p>只匯出一天（跨不同天的重複不會列在裡面）：</p><div class="chips lg">${days.map(d => `<button class="chip" data-act="mkXls" data-v="${esc(d)}">${esc(d.slice(5).replace('-', '/') || '沒有日期')}</button>`).join('')}</div>` : ''}` : ''}`
     : x.busy ? `<p class="busy">整理照片 ${x.i} / ${x.n}</p>` : x.err ? `<div class="warn">${esc(x.err)}</div><button class="btn" data-act="xlsReset">返回</button>`
-      : `<div class="ready"><b>${esc(x.name)}</b><span>${x.c.shots} 張場記表、${x.c.takes} 筆 Take、${x.c.files} 個檔案，其中可用檔案 ${x.c.usable} 個${x.keeps ? `（同一顆同一台機已經有 OK，所以 ${x.keeps} 個 Keep 只列在「全部檔案」）` : ''}。${(x.file.size / 1048576).toFixed(1)} MB</span><span class="alldone">已經重新讀回來比對 ${x.cells} 格，和紀錄一致。</span>${x.lost ? `<span><b>${x.lost} 張照片讀不到，那幾格沒有圖。</b></span>` : ''}<div class="row"><button class="btn pri" data-act="share" data-v="xls">AirDrop 或存到「檔案」</button><button class="btn ghost" data-act="xlsReset">返回</button></div>${x.done ? '<p class="alldone">已送出。</p>' : ''}</div>`}</div>`;
+      : `<div class="ready"><b>${esc(x.name)}</b><span>${x.c.shots} 張場記表、${x.c.takes} 筆 Take、${x.c.files} 個檔案，其中可用檔案 ${x.c.usable} 個${x.keeps ? `（同一顆同一台機已經有 OK，所以 ${x.keeps} 個 Keep 只列在「全部檔案」）` : ''}。${(x.file.size / 1048576).toFixed(1)} MB</span><span class="alldone">已經重新讀回來比對 ${x.cells} 格，和紀錄一致。</span>${x.lost ? `<span><b>${x.lost} 張照片讀不到，那幾格沒有圖。</b></span>` : ''}<div class="row"><button class="btn pri" data-act="share" data-v="xls">${shareTxt()}</button><button class="btn ghost" data-act="xlsReset">返回</button></div>${x.done ? '<p class="alldone">已送出。</p>' : ''}</div>`}</div>`;
 }
 const pairPlan = () => { const [a, b] = [S.pair.a, S.pair.b].map(shotOf); return a && b && !a.deletedAt && !b.deletedAt ? plan2(a, b) : null; };
 function vPair() {
@@ -902,6 +906,12 @@ document.addEventListener('toggle', e => { if (e.target.dataset?.open) S.open[e.
 document.addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return; // 注音選字的 Enter 不算送出
   if (e.key === 'Escape' && S.sheet) return act.cancel();
+  // 實體鍵盤：面板上有的數字鍵可以直接打，Enter 等於按完成
+  if (S.sheet && !S.over && !e.metaKey && !e.ctrlKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) {
+    const want = e.key === 'Backspace' ? '⌫' : e.key.toLowerCase(), k = [...document.querySelectorAll('#sheet [data-act=key]:not(:disabled)')].find(b => b.dataset.v === want);
+    if (k) { e.preventDefault(); return k.click(); }
+    if (e.key === 'Enter' && !e.target.closest('#sheet button') && $('#sheet [data-act=key]')) { e.preventDefault(); return $('#sheet .row.end .pri:not(:disabled)')?.click(); }
+  }
   if (e.key === 'Enter' && e.target.id === 'other') { e.preventDefault(); $('#sheet .row .btn')?.click(); }
   if (e.key === 'Enter' && (e.target.dataset?.doc === 'title' || e.target.id === 'dirStory')) e.target.blur();
   if (e.key === 'Enter' && e.target.id === 's-who') act.setup();
@@ -917,6 +927,9 @@ const toCard = () => { const c = document.querySelector(`.card[data-id="${S.shot
 const act = {
   undo, retry: retrySave, go: d => go(d.v),
   async setup() { const p = $('#s-proj').value.trim(), w = $('#s-who').value.trim(); if (!p) { $('#s-proj').focus(); return toast('先填專案名稱'); } Object.assign(S.set, { project: p, projects: [...new Set([...S.set.projects, p])], recorder: w, recorders: w ? [...new Set([...S.set.recorders, w])] : S.set.recorders }); saveSet(); navigator.storage?.persist?.().catch(() => {}); startProj(); },
+  demoShot() { act.open({ id: mineShots().find(s => s.photos.length > 3)?.id || mineShots()[0]?.id }); },
+  demoDay() { const s = mineShots()[0]; if (s) act.openDir({ story: s.story, date: s.date }); else go('home'); },
+  async demoReset(d, el) { if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = '再按一次：你改過的都會清掉'; return; } flush(); await queue; dead = true; await S.demo.reset(); location.reload(); },
   tryHere() { S.installed = true; render(); },
   open(d) { S.shotId = d.id; S.dir = dirOf(shot()); S.dirAt = Date.now(); S.cam = shot().cams[0].name; S.view = 'day'; go('shot'); toLast(); },
   openDir(d) { S.dir = { story: d.story, date: d.date }; S.dirAt = Date.now(); go('day'); },
@@ -1083,7 +1096,7 @@ document.addEventListener('click', e => {
 function applyZoom() {
   const z = S.set.zoom || 1, el = document.documentElement, w = innerWidth / z;
   el.style.setProperty('--z', z);
-  for (const [c, on] of [['w900', w <= 900], ['w680', w <= 680], ['w700', w <= 700], ['h760', innerHeight / z <= 760], ['h560', innerHeight / z <= 560]]) el.classList.toggle(c, on);
+  for (const [c, on] of [['w900', w <= 900], ['w680', w <= 680], ['w700', w <= 700], ['h760', innerHeight / z <= 760], ['h560', innerHeight / z <= 560], ['h460', innerHeight / z <= 460]]) el.classList.toggle(c, on);
 }
 function setZoom(v) { const z = Math.min(1.6, Math.max(0.7, Math.round(v * 20) / 20)); if (z === (S.set.zoom || 1)) return; S.set.zoom = z; applyZoom(); toast(`${Math.round(z * 100)}%`); }
 let pinch = null;
@@ -1128,7 +1141,7 @@ function oneWindow() {
   });
 }
 async function setupOffline() {
-  if (S.trial || !('serviceWorker' in navigator)) { S.offline = '試用版不能離線使用。'; return; }
+  if (S.trial || S.demo || !('serviceWorker' in navigator)) { S.offline = S.demo ? '示範版不能離線使用。' : '試用版不能離線使用。'; return; }
   S.offline = '正在準備離線檔案，完成前不要斷網。';
   try {
     const reg = await navigator.serviceWorker.register('sw.js');
@@ -1147,10 +1160,12 @@ async function setupOffline() {
 (async () => {
   S.trial = !!window.claude?.use;
   const ios = /iPad|iPhone/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  S.installed = S.trial || !ios || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  if (!S.trial) try { await oneWindow(); } catch { /* 不支援就照常 */ }
-  if (S.trial) try { await DB.open(); } catch { DB.useMemory(); }
-  try { if (!S.trial) await DB.open(); await loadAll(); } catch (e) { $('#view').innerHTML = `<section class="setup"><h1>打不開資料</h1><p>${esc(e?.message || e)}</p><p>不要刪除圖示，資料可能還在。先重開一次 iPad，再打開這個工具。</p></section>`; return; }
+  if (new URLSearchParams(location.search).has('demo')) { S.demo = await import('./demo.js'); document.title = '特效場記（示範版）'; $('link[rel=manifest]')?.remove(); $('meta[name=apple-mobile-web-app-title]').content = '場記示範'; }
+  S.installed = S.trial || S.demo || !ios || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (!S.trial && !S.demo) try { await oneWindow(); } catch { /* 不支援就照常 */ }
+  if (S.trial || S.demo) try { await DB.open(S.demo?.NAME); } catch { DB.useMemory(); }
+  if (S.demo) try { if (!(await DB.get('kv', 'settings'))) await S.demo.fill(); } catch { DB.useMemory(); await S.demo.fill(); } // 瀏覽器不給存，就放在記憶體
+  try { if (!S.trial && !S.demo) await DB.open(); await loadAll(); if (S.demo) S.view = 'demo'; } catch (e) { $('#view').innerHTML = `<section class="setup"><h1>打不開資料</h1><p>${esc(e?.message || e)}</p><p>不要刪除圖示，資料可能還在。先重開一次 iPad，再打開這個工具。</p></section>`; return; }
   if (!S.set.device) { S.set.device = M.uid(); saveSet(); }
   if (S.set.project && S.set.lastActive && Date.now() - S.set.lastActive > 30 * 60000) S.askWho = true;
   S.set.lastActive = Date.now();

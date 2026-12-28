@@ -2,13 +2,13 @@
 const NAME = 'vfx-log', VER = 1;
 const STORES = ['shots', 'takes', 'photos', 'snapshots', 'kv'];
 let db, mem = null;
-// 只給線上試用版：瀏覽器不給存檔時放在記憶體，關掉就沒有。正式版不會走到這裡。
+// 只給線上試用版和示範版：瀏覽器不給存檔時放在記憶體，關掉就沒有。正式版不會走到這裡。
 export function useMemory() { mem = Object.fromEntries(STORES.map(s => [s, new Map()])); }
 const keyOf = s => (s === 'kv' ? 'k' : 'id');
 
-export function open() {
+export function open(name = NAME) {
   return new Promise((ok, no) => {
-    const r = indexedDB.open(NAME, VER);
+    const r = indexedDB.open(name, VER);
     r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: keyOf(s) }); };
     r.onsuccess = () => { db = r.result; db.onversionchange = () => db.close(); ok(db); };
     r.onerror = () => no(r.error);

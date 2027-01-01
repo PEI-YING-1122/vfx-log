@@ -1,7 +1,8 @@
 // 示範版（網址加 ?demo）：給還沒用過的人看。內容和圖全部是編的，資料庫和正式版分開，不會碰到正式資料。
 import * as M from './model.js';
 import * as DB from './db.js';
-import { fromCanvas } from './images.js';
+import { fromCanvas, inkCanvas } from './images.js';
+import { stampList, makeStamp } from './stamps.js';
 
 export const NAME = 'vfx-log-demo', PROJECT = '示範專案';
 
@@ -37,10 +38,11 @@ function board(txt) { // 分鏡：鉛筆線
   const [cv, c] = sheet(1000, 640, '#f4f1e8'); c.strokeStyle = c.fillStyle = '#33312d'; c.lineWidth = 5; c.strokeRect(50, 50, 900, 480); c.beginPath(); c.moveTo(50, 400); c.lineTo(950, 330); c.moveTo(560, 365); c.lineTo(620, 170); c.lineTo(840, 150); c.lineTo(880, 338); c.stroke();
   person(c, 330, 490, 250, .1); c.strokeStyle = '#c0392b'; c.lineWidth = 7; c.beginPath(); c.moveTo(430, 300); c.lineTo(540, 285); c.moveTo(510, 262); c.lineTo(542, 285); c.lineTo(514, 312); c.stroke(); c.fillStyle = '#33312d'; c.font = '34px sans-serif'; c.fillText(txt, 54, 592); return cv;
 }
-function plan() { // 平面圖：兩台機的位置
-  const [cv, c] = sheet(1000, 700, '#ffffff'); c.strokeStyle = '#2c3e50'; c.lineWidth = 4; c.strokeRect(60, 60, 880, 580); c.fillStyle = '#cfe0ee'; c.fillRect(62, 62, 876, 110); c.fillStyle = '#1f55c8'; c.fillRect(560, 200, 270, 16); c.font = '28px sans-serif'; c.fillStyle = '#2c3e50'; c.fillText('河', 90, 128); c.fillText('藍幕', 660, 190); c.fillText('演員', 520, 372);
-  c.beginPath(); c.arc(490, 362, 15, 0, 7); c.fill();
-  for (const [n, x, y, a, col] of [['A 機', 330, 560, -.95, '#c0392b'], ['B 機', 760, 540, -2.4, '#1e8449']]) { c.fillStyle = `${col}22`; c.beginPath(); c.moveTo(x, y); c.arc(x, y, 330, a - .3, a + .3); c.fill(); c.fillStyle = col; c.fillRect(x - 20, y - 14, 40, 28); c.fillText(n, x - 30, y + 52); } return cv;
+function plan() { // 平面圖：用圖章擺的，點進去可以直接改
+  const W = 2048, H = 1536, [a, b, blue] = [0, 1, 5].map(i => stampList(['A', 'B'])[i]), actor = stampList([])[0], light = stampList([])[1], line = (...pts) => ({ color: '#2c3e50', w: 9, pts: pts.flatMap((p, k) => (k ? Array.from({ length: 12 }, (_, n) => [pts[k - 1][0] + (p[0] - pts[k - 1][0]) * (n + 1) / 12, pts[k - 1][1] + (p[1] - pts[k - 1][1]) * (n + 1) / 12]) : [p])) });
+  const l = [line([120, 330], [1930, 330]), line([120, 410], [1930, 410]), ...[[[150, 150], [172, 172]], [[138, 195], [160, 217]], [[142, 285], [172, 240]], [[192, 165], [292, 165]], [[268, 165], [268, 278], [246, 270]], [[206, 196], [206, 242], [240, 242], [240, 196], [206, 196]]].map(p => line(...p))], put = (d, p, q) => l.push(makeStamp(d, W, l, p, q));
+  put(blue, [1060, 520], [1640, 520]); put(actor, [1000, 800], [1300, 760]); put(actor, [1210, 720], [1500, 690]); put(a, [640, 1230], [1000, 800]); put(b, [1560, 1180], [1210, 720]); put(light, [430, 700], [1000, 800]);
+  const ink = { w: W, h: H, strokes: l }; return Object.assign(inkCanvas(ink), { strokes: l });
 }
 
 /* ---------- 內容 ---------- */
@@ -52,7 +54,7 @@ export async function fill() {
   const add = async (o, cams, pics = [], by = '小安') => {
     const s = M.newShot({ project: PROJECT, ep: '7', recorder: by, device: 'demo', ...o }); s.createdAt = s.updatedAt = at += 60000;
     s.cams = cams.map(([n, base, info]) => { const c = M.newCam(n); c.base = { ...base }; c.info = { ...info }; return c; });
-    for (const [kind, cv] of pics) { const p = await fromCanvas(cv, M.uid()); out.photos.push(p); s.photos.push({ id: p.id, kind, takeId: null, at, by, deletedAt: null }); }
+    for (const [kind, cv] of pics) { const p = { ...await fromCanvas(cv, M.uid()), ...(cv.strokes ? { strokes: cv.strokes, base: null } : {}) }; out.photos.push(p); s.photos.push({ id: p.id, kind, takeId: null, at, by, deletedAt: null }); }
     out.shots.push(s); return s;
   };
   const log = (s, list, r = roll) => { for (const [result, kind = 'take', more = {}] of list) { const t = M.logTake(s, out.takes, r, { kind, result, by: s.recorder, device: 'demo', hdriFile: more.hdri || '' }); t.at = t.updatedAt = at += 120000; if (more.note) t.note = more.note; if (more.diff) Object.values(t.cams)[0].diff = more.diff; out.takes.push(t); } };
@@ -85,7 +87,7 @@ export const vDemo = () => `<section class="setup demo"><h1>特效場記<small>�
 <button class="btn big" data-act="demoDay">自己記一顆鏡頭</button>
 <button class="btn big" data-act="go" data-v="merge">合併兩個人的紀錄、匯出 Excel</button>
 <h2>這次新增，想請你試試看</h2>
-<ul><li><b>兩台機各有一格畫面</b>加了 B 機，就會有「A 機畫面」「B 機畫面」</li><li><b>手寫比較平順</b>小字不會抖</li><li><b>和 Goodnotes 一樣的手勢</b>畫布上兩指點兩下是退一步，大畫布三指點兩下是重做</li><li><b>橡皮擦</b>一手按住「橡皮擦」，筆就是橡皮擦，放開回到筆</li><li><b>從別的 App 拿圖</b>分割畫面時把圖拖進來，或拷貝後按「貼上圖片」</li><li><b>頁面縮放</b>最小可以到 50%</li></ul>
+<ul><li><b>平面圖圖章</b>按照片列的「畫平面圖」，攝影機、演員、燈、綠幕點一下就放好，拖一下轉方向</li><li><b>兩台機各有一格畫面</b>加了 B 機，就會有「A 機畫面」「B 機畫面」</li><li><b>手寫比較平順</b>小字不會抖</li><li><b>和 Goodnotes 一樣的手勢</b>畫布上兩指點兩下是退一步，大畫布三指點兩下是重做</li><li><b>橡皮擦</b>一手按住「橡皮擦」，筆就是橡皮擦，放開回到筆</li><li><b>從別的 App 拿圖</b>分割畫面時把圖拖進來，或拷貝後按「貼上圖片」</li><li><b>頁面縮放</b>最小可以到 50%</li></ul>
 <h2>目前做到哪裡</h2>
 <ul><li><b>現場記錄</b>可以用了</li><li><b>合併、匯出 Excel</b>可以用了，還在收意見</li><li><b>讀手寫場記表</b>開發中，示範版沒有開放</li></ul>
 <p class="mute">正式版是給 iPad 用的，可以不連網路。示範版要連網路。</p>

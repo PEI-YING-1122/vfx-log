@@ -3,6 +3,7 @@ import * as M from './model.js';
 import * as DB from './db.js';
 import { makeBackup, readBackup, compareBackup, absorbed, asCopy, backupName } from './backup.js';
 import { fromFile, fromCanvas, makeThumb, loadImg, annotator, inkCanvas, fingerTaps, MAXH } from './images.js';
+import { stampList, drawStamp, isBar } from './stamps.js';
 import { audit, dupShots, planMerge, applyMerge, openItems, undecided, pairKey, sameName, strokeKey } from './merge.js';
 import { buildReport } from './report.js';
 import { makeXlsx, checkXlsx } from './xlsx.js';
@@ -630,6 +631,11 @@ document.addEventListener('drop', e => {
   const f = [...e.dataTransfer.files].filter(x => /^image\//.test(x.type)), k = e.target.closest?.('.ph')?.querySelector('[data-photo]')?.dataset.photo || { note: 'note', plan: 'plan' }[e.target.closest?.('.ph')?.dataset.k];
   if (!f.length) return toast(e.dataTransfer.files.length ? '只能放圖片。PDF 請先存成圖片，或用「讀手寫場記表」' : '那個 App 沒有把圖給過來。請改用拷貝、貼上，或先存到照片'); if (k) addPhotos(f, k, null, e.target.closest('.ph').querySelector('[data-photo]')?.dataset.cam); else askPics(f);
 });
+// 還在打字時整頁先不重畫，但是照片列要馬上看得到，不然會以為沒放進去又放一次
+function paintStrip(id) {
+  const el = document.querySelector('.photos.line'); if (!S.stale || !el || S.view !== 'shot' || S.shotId !== id || (touching && Date.now() - touching < 4600)) return;
+  const x = el.scrollLeft; el.outerHTML = strip(shot()); document.querySelector('.photos.line').scrollLeft = x; fillImgs();
+}
 async function addPhotos(files, kind, takeId, cam) {
   const id = S.shotId; let n = 0;
   for (const f of files) {
@@ -639,7 +645,7 @@ async function addPhotos(files, kind, takeId, cam) {
       await persist({ photos: [rec] }); // 照片先存好，才掛到鏡頭上
       splitText();
       commit('已加照片', id, () => S.shots.find(s => s.id === id).photos.push({ id: rec.id, kind, takeId: takeId || null, at: Date.now(), by: S.set.recorder, deletedAt: null, ...(cam ? { cam } : {}) }), { soft: true });
-      splitText();
+      splitText(); paintStrip(id);
     } catch (e) { toast(`有一張沒加進來：${e.message || '讀不到'}`); }
   }
 }
@@ -678,10 +684,13 @@ function showPhoto() {
 }
 // 打開畫布。存過的手寫會把筆畫和底圖分開載入，所以之前寫的都還能擦、能圈選。
 // draft：沒存完的草稿，或場記表裡的手寫備註（kind 是 ink，cam 是哪台機）。
+// 平面圖的圖章：這顆鏡頭有幾台機，就有幾個攝影機
+const ST_HINT = '選一個，再到圖上點一下；按住拖可以決定方向', stampsOf = () => stampList((shotOf(S.over.sid)?.cams || []).filter(c => c.on).map(c => c.name));
+function stampUI(i = -1) { const s = S.over; s.armed = i; document.querySelectorAll('.stamps .chip').forEach((b, k) => b.classList.toggle('on', k === i)); document.querySelectorAll('.tl button').forEach(x => x.classList.toggle('on', i < 0 && x.dataset.v === (s.tool || 'pen'))); }
 async function openDraw(photoId, kind, draft = null) {
   // 這張有沒存完的草稿：接著寫，不要另外開一份
   if (photoId && !draft) { const d = S.drafts.findLast?.(x => x.photoId === photoId) || S.drafts.find(x => x.photoId === photoId); if (d) { draft = d; toast('接著上次沒存完的寫'); } }
-  let img = null, url = null, base = null, had = draft?.had || 0, size = draft, strokes = draft?.strokes;
+  let img = null, url = null, base = null, plan = kind === 'plan' || shot().photos.find(p => p.id === photoId)?.kind === 'plan', had = draft?.had || 0, size = draft, strokes = draft?.strokes;
   if (photoId) {
     let r = await DB.get('photos', photoId); if (!r) return toast('照片讀不到');
     if (r.strokes) {
@@ -695,10 +704,11 @@ async function openDraw(photoId, kind, draft = null) {
   S.over = { url, sid: S.shotId, draw: true, kind, photoId, base, had, cam: draft?.cam, seen: draft?.seen, dk: draft?.k, dirty: false, busy: false };
   const first = img ? '#ff3b30' : '#111111';
   document.activeElement?.blur(); $('#view').inert = $('#sheet').inert = true; // 底下的文字框不搶筆
-  $('#over').innerHTML = `<div class="viewer drawing"><div class="obar"><button class="btn" data-act="noDraw">不存</button><div class="seg tl">${TOOLS.map(([k, l], i) => `<button class="${i ? '' : 'on'}" data-act="tool" data-v="${k}">${l}</button>`).join('')}</div><div class="pens">${COLORS.map(([c, n]) => `<button class="pen ${c === first ? 'on' : ''}" data-act="pen" data-v="${c}" aria-label="${n}"><i style="background:${c}"></i></button>`).join('')}</div><button class="chip" data-act="thick">粗筆</button><button class="chip" data-act="penUndo">退一步</button><button class="chip" data-act="penRedo">重做</button>${kind === 'ink' ? '<button class="chip" data-act="inkMove" data-v="-1">往上 ↑</button><button class="chip" data-act="inkMove" data-v="1">往下 ↓</button>' : ''}<button class="chip" data-act="rmSel" id="rmSel" hidden>刪除圈選</button><button class="btn pri" data-act="saveDraw">存起來</button></div><div class="stage ${kind === 'ink' ? 'tall' : ''}"><canvas id="cv"></canvas></div></div>`;
+  $('#over').innerHTML = `<div class="viewer drawing"><div class="obar"><button class="btn" data-act="noDraw">不存</button><div class="seg tl">${TOOLS.map(([k, l], i) => `<button class="${i ? '' : 'on'}" data-act="tool" data-v="${k}">${l}</button>`).join('')}</div><div class="pens">${COLORS.map(([c, n]) => `<button class="pen ${c === first ? 'on' : ''}" data-act="pen" data-v="${c}" aria-label="${n}"><i style="background:${c}"></i></button>`).join('')}</div><button class="chip" data-act="thick">粗筆</button><button class="chip" data-act="penUndo">退一步</button><button class="chip" data-act="penRedo">重做</button>${kind === 'ink' ? '<button class="chip" data-act="inkMove" data-v="-1">往上 ↑</button><button class="chip" data-act="inkMove" data-v="1">往下 ↓</button>' : ''}<button class="chip" data-act="rmSel" id="rmSel" hidden>刪除圈選</button><button class="btn pri" data-act="saveDraw">存起來</button></div>${plan ? `<div class="stamps"><b>圖章</b>${stampsOf().map((d, i) => `<button class="chip" data-act="stampPick" data-i="${i}"><canvas width="64" height="64" data-i="${i}"></canvas>${esc(d.label)}</button>`).join('')}<span class="mute" id="stHint">${ST_HINT}</span></div>` : ''}<div class="stage ${kind === 'ink' ? 'tall' : ''}"><canvas id="cv"></canvas></div></div>`;
   // iPad 長按、雙擊會跳出選取和放大鏡，寫字時全部擋掉
   const stage = $('#over .stage'); for (const ev of ['touchstart', 'touchmove', 'touchend', 'dblclick', 'contextmenu', 'selectstart']) stage.addEventListener(ev, e => e.preventDefault(), { passive: false });
-  S.over.pad = annotator($('#cv'), img, () => { S.over.dirty = true; saveDraft(); }, strokes, size, n => { $('#rmSel').hidden = !n; }, { byW: kind === 'ink', grow: kind === 'ink', onFull: inkFull });
+  S.over.pad = annotator($('#cv'), img, () => { S.over.dirty = true; saveDraft(); }, strokes, size, (n, one) => { const b = $('#rmSel'); b.hidden = !n; b.textContent = one ? '刪除圖章' : '刪除圈選'; const h = $('#stHint'); if (h) h.textContent = one ? (isBar(one) ? '拖幕移位置，拖兩端的藍點改長度和方向' : '拖圖章移位置，拖藍點轉方向') : ST_HINT; }, { byW: kind === 'ink', grow: kind === 'ink', onFull: inkFull, onStamp: () => stampUI() });
+  if (plan) document.querySelectorAll('.stamps canvas').forEach(cv => { const d = stampsOf()[cv.dataset.i], c = cv.getContext('2d'), bar = isBar({ stamp: d.kind }); drawStamp({ stamp: d.kind, color: d.color, w: 22, pts: bar ? [[6, 32], [58, 32]] : [[30, 32], [60, 32]] }, c, true); });
   fingerTaps(stage, n => { const p = S.over?.pad; if (p && (n === 2 ? p.undo() : p.redo())) toast(n === 2 ? '退一步' : '重做'); }, () => S.over?.pad?.writing());
   bars();
 }
@@ -1130,7 +1140,9 @@ const act = {
   phCam(d) { const id = S.over.id; commit(d.v ? `${d.v} 機的照片` : '共用的照片', S.shotId, () => { const p = shot().photos.find(x => x.id === id); if (d.v) p.cam = d.v; else delete p.cam; }, { quiet: true }); showPhoto(); },
   delPhoto() { const id = S.over.id; closeOver(); commit('已刪除照片', S.shotId, () => { shot().photos.find(p => p.id === id).deletedAt = Date.now(); }); },
   draw() { openDraw(S.over.id); }, sketch(d) { openDraw(null, d.k || 'note'); }, saveDraw,
-  tool(d) { if (d.v === 'erase' && S.over.tool === 'erase' && !d.hold) d = { v: 'pen' }; S.over.tool = d.v; S.over.pad.tool(d.v); document.querySelectorAll('.tl button').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
+  // 再點一次同一個就是不放了
+  stampPick(d) { const i = Number(d.i), off = S.over.armed === i; S.over.tool = 'pen'; S.over.pad.tool('pen'); if (!off) S.over.pad.stamp(stampsOf()[i]); stampUI(off ? -1 : i); },
+  tool(d) { if (d.v === 'erase' && S.over.tool === 'erase' && !d.hold) d = { v: 'pen' }; S.over.tool = d.v; S.over.pad.tool(d.v); stampUI(); },
   rmSel() { S.over.pad.removeSel(); },
   pen(d, el) { if (S.over.pad.color(d.v)) return; act.tool({ v: 'pen' }); document.querySelectorAll('.pen').forEach(x => x.classList.toggle('on', x === el)); }, thick(d, el) { S.over.pad.size(el.classList.toggle('on') ? 2.6 : 1); }, penUndo() { S.over.pad.undo(); }, penRedo() { S.over.pad.redo(); },
   mkBackup(d) { mkBackup(d.v, Number(d.lost || 0)); }, share, bkReset() { S.backup = null; render(); }, rsReset() { nextFile(false); }, into(d) { S.restore.into[d.p] = d.v; compareNow(); render(); },

@@ -1,10 +1,12 @@
 // 背景執行緒：載入辨識模型、讀一張圖。全部在這台 iPad 上算，不連網。
 import * as ort from '../ocr/ort.wasm.min.mjs';
-import { setChars } from './ctc.js';
+import { setChars, greedy } from './ctc.js';
 import { findPages, readsLabels, readPage, W, H, S } from './form.js';
 const BASE = new URL('../ocr/', import.meta.url).href; ort.env.wasm.wasmPaths = BASE; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
 let det, rec;
-const load = async () => { if (rec) return; const [d, r, c] = await Promise.all(['det.onnx', 'rec.onnx', 'chars.txt'].map(f => fetch(BASE + f).then(x => { if (!x.ok) throw Error('辨識檔沒有下載完'); return f.endsWith('txt') ? x.text() : x.arrayBuffer(); }))); setChars([...c.split('\n'), ' ']); det = await ort.InferenceSession.create(d); rec = await ort.InferenceSession.create(r); };
+// 下載過的直接從這台裝置拿：示範版沒有 service worker 幫忙攔，每次都重新下載會很花流量
+const file = async f => (await caches.match(BASE + f).catch(() => null)) || fetch(BASE + f);
+const load = async () => { if (rec) return; ort.env.wasm.wasmBinary = await file('ort-wasm-simd-threaded.wasm').then(x => { if (!x.ok) throw Error('辨識檔沒有下載完'); return x.arrayBuffer(); }); const [d, r, c] = await Promise.all(['det.onnx', 'rec.onnx', 'chars.txt'].map(f => file(f).then(x => { if (!x.ok) throw Error('辨識檔沒有下載完'); return f.endsWith('txt') ? x.text() : x.arrayBuffer(); }))); setChars([...c.split('\n'), ' ']); det = await ort.InferenceSession.create(d); rec = await ort.InferenceSession.create(r); };
 // iPad 的畫布記憶體有限，而且不夠的時候不會報錯，只會給一張空的圖。所以用完馬上放掉（free），畫完檢查是不是空的（solid）
 const NOMEM = '記憶體不夠', BLANK = '切出來的圖是空白的';
 const free = c => { if (c) c.width = c.height = 0; };
@@ -36,6 +38,11 @@ export const engine = {
     return out;
   },
 };
+// 一般照片（監看螢幕）：找出每一行字。只用來讀攝影機設定，太大的先縮小，省記憶體
+async function text(bmp) {
+  const k = Math.min(1, 1720 / Math.max(bmp.width, bmp.height)), [c, x] = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k)); x.drawImage(bmp, 0, 0, c.width, c.height);
+  try { const im = solid(x.getImageData(0, 0, c.width, c.height)); free(c); const old = engine.scale; engine.scale = 1; try { const boxes = await engine.det(im), out = await engine.rec(im, boxes); return out.map((o, i) => { const g = greedy(o), b = boxes[i]; return { t: g.map(z => z.c).join(''), p: g.map(z => z.p), zero: g.map(z => !!z.alt?.includes('0')), x1: b.x1 / k, y1: b.y1 / k, x2: b.x2 / k, y2: b.y2 / k }; }); } finally { engine.scale = old; } } finally { free(c); forget(); }
+}
 async function* pages(bmp) { // 一張圖 → 一頁一頁對齊好的影像。一次只留一頁在記憶體裡
   const k0 = Math.min(1, 2600 / Math.max(bmp.width, bmp.height)), [c, x] = canvas(Math.round(bmp.width * k0), Math.round(bmp.height * k0)); x.drawImage(bmp, 0, 0, c.width, c.height); forget();
   const cut = p => { const [o, y] = canvas(Math.round(W * S), Math.round(H * S)), k = p.k / k0; blit(y, bmp, p.x / k0, p.y / k0, W * k, H * k, o.width, o.height); return { weak: p.weak, fit: p.s, at: [p.x / k0, p.y / k0, k], canvas: o, img: inked(solid(y.getImageData(0, 0, o.width, o.height))) }; };
@@ -48,6 +55,7 @@ async function* pages(bmp) { // 一張圖 → 一頁一頁對齊好的影像。�
 self.onmessage = async ({ data: { id, op, bmp, opt } }) => {
   try {
     await load(); if (op === 'load') return self.postMessage({ id, ok: true });
+    if (op === 'text') return self.postMessage({ id, ok: true, lines: await text(bmp) });
     const t0 = performance.now(), out = []; Object.assign(engine, opt?.set);
     for await (const p of pages(bmp)) { if (opt?.align) { out.push({ at: p.at || null, why: p.why, all: p.all }); continue; } const t = performance.now(), jpg = await p.canvas.convertToBlob({ type: 'image/jpeg', quality: .86 }), w = p.canvas.width, h = p.canvas.height; if (!p.img) { self.postMessage({ id, page: { jpg, w, h, why: p.why } }); continue; }
       const r = await readPage(p.img, engine); if (!opt?.keep) { self.postMessage({ id, page: { jpg, w, h, low: !!opt?.low || !!p.weak || p.at[2] * (opt?.src || 1) < .9, F: r.F, rows: r.rows, files: r.files, art: r.art } }); continue; } out.push({ t: { ...engine.ms }, fit: p.fit, ms: performance.now() - t, F: r.F, rows: r.rows, files: r.files, boards: r.boards, L: r.L, dbg: { clean: opt?.dbg ? await (await put(r.im)).convertToBlob({ type: 'image/png' }) : null } }); }

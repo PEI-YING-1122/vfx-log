@@ -84,6 +84,8 @@ export const vDemo = () => `<section class="setup demo"><h1>特效場記<small>�
 <button class="btn pri big" data-act="demoShot">看一張記好的場記表</button>
 <button class="btn big" data-act="demoDay">自己記一顆鏡頭</button>
 <button class="btn big" data-act="go" data-v="merge">合併兩個人的紀錄、匯出 Excel</button>
+<h2>這次新增，想請你試試看</h2>
+<ul><li><b>兩台機各有一格畫面</b>加了 B 機，就會有「A 機畫面」「B 機畫面」</li><li><b>手寫比較平順</b>小字不會抖</li><li><b>和 Goodnotes 一樣的手勢</b>畫布上兩指點兩下是退一步，大畫布三指點兩下是重做</li><li><b>橡皮擦</b>一手按住「橡皮擦」，筆就是橡皮擦，放開回到筆</li><li><b>從別的 App 拿圖</b>分割畫面時把圖拖進來，或拷貝後按「貼上圖片」</li><li><b>頁面縮放</b>最小可以到 50%</li></ul>
 <h2>目前做到哪裡</h2>
 <ul><li><b>現場記錄</b>可以用了</li><li><b>合併、匯出 Excel</b>可以用了，還在收意見</li><li><b>讀手寫場記表</b>開發中，示範版沒有開放</li></ul>
 <p class="mute">正式版是給 iPad 用的，可以不連網路。示範版要連網路。</p>

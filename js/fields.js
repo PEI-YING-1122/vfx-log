@@ -3,6 +3,8 @@
 // src:  '紙本' 紙本場記表有、'資料庫' 〈特效場記表要記什麼〉有
 export const SCHEMA_VERSION = 3;
 
+// later:true 位置收在下面、依序填時最後才問（使用者 2027-01-01 指定）。
+// need:'match' 只有要做攝影機追蹤的鏡頭才必填，規則在 model.js 的 needsMatch（使用者 2027-01-01 同意）。
 // 每台攝影機各一份。keep:true 表示開新鏡頭時沿用上一顆；sync:true 表示同場多機預設一起改。
 export const CAM_FIELDS = [
   { id: 'focal', label: '焦段', unit: 'mm', type: 'num', need: 'must', group: 'lens', src: '紙本＋資料庫', opts: ['12', '14', '18', '21', '25', '27', '32', '35', '40', '50', '65', '75', '85', '100', '135'], zoom: true },
@@ -12,9 +14,9 @@ export const CAM_FIELDS = [
   { id: 'wb', label: '色溫', unit: 'K', type: 'num', need: 'must', group: 'cam', keep: true, sync: true, src: '紙本＋資料庫', opts: ['2800', '3200', '3800', '4300', '4800', '5600', '6000', '6500'] },
   { id: 'fps', label: '格率 FPS', short: 'FPS', type: 'num', need: 'must', group: 'cam', keep: true, sync: true, src: '紙本＋資料庫', opts: ['23.976', '24', '25', '29.97', '30', '48', '50', '60', '96', '120'] },
   { id: 'res', label: '解析度 Res.', short: '解析度', type: 'text', need: 'must', group: 'cam', keep: true, sync: true, src: '紙本＋資料庫', opts: ['4.6K Open Gate', '4.5K Open Gate', 'UHD 3.8K 16:9', '4K 16:9', '4K 17:9', '6K', '8K'] },
-  { id: 'height', label: '機高（離地距離）', short: '機高', unit: 'm', type: 'num', need: 'must', group: 'pos', move: true, unk: true, src: '紙本＋資料庫', opts: ['0.3', '0.5', '0.8', '1', '1.2', '1.4', '1.5', '1.6', '1.65', '1.7', '1.8', '2', '2.5', '3'] },
-  { id: 'dist', label: '到主體距離（被攝物距離）', short: '到主體', unit: 'm', type: 'num', need: 'must', group: 'pos', move: true, unk: true, src: '紙本＋資料庫', opts: ['0.5', '0.8', '1', '1.5', '2', '2.5', '3', '4', '5', '6', '8', '10'] },
-  { id: 'angle', label: '角度（仰＋／俯－）', short: '角度', unit: '度', type: 'num', signed: true, need: 'must', group: 'pos', move: true, unk: true, src: '紙本', opts: ['-45', '-30', '-15', '-10', '-5', '0', '5', '10', '15', '30', '45'] },
+  { id: 'height', later: true, label: '機高（離地距離）', short: '機高', unit: 'm', type: 'num', need: 'match', group: 'pos', move: true, unk: true, src: '紙本＋資料庫', opts: ['0.3', '0.5', '0.8', '1', '1.2', '1.4', '1.5', '1.6', '1.65', '1.7', '1.8', '2', '2.5', '3'] },
+  { id: 'dist', later: true, label: '到主體距離（被攝物距離）', short: '到主體', unit: 'm', type: 'num', need: 'match', group: 'pos', move: true, unk: true, src: '紙本＋資料庫', opts: ['0.5', '0.8', '1', '1.5', '2', '2.5', '3', '4', '5', '6', '8', '10'] },
+  { id: 'angle', later: true, label: '角度（仰＋／俯－）', short: '角度', unit: '度', type: 'num', signed: true, need: 'match', group: 'pos', move: true, unk: true, src: '紙本', opts: ['-45', '-30', '-15', '-10', '-5', '0', '5', '10', '15', '30', '45'] },
   { id: 'move', label: '運鏡', type: 'text', need: 'must', group: 'pos', src: '紙本＋資料庫', opts: ['定鏡', '搖 Pan', '俯仰 Tilt', '推', '拉', '橫移', '升降', '手持', '穩定器', '搖臂', '變焦 Zoom', '空拍'], multi: true },
   { id: 'track', label: '軌道長', unit: 'm', type: 'num', need: 'track', group: 'pos', unk: true, src: '紙本', opts: ['1', '2', '3', '4', '5', '6', '8', '10'] },
   { id: 'lens', label: '鏡頭型號', type: 'text', need: 'opt', group: 'lens', keep: true, src: '資料庫', opts: ['5i', '紫色鏡頭', '租借的鏡頭'] },
@@ -38,7 +40,7 @@ export const SHOT_FIELDS = [
   { id: 'size', label: '畫面（景別）', short: '景別', type: 'text', need: 'opt', group: 'scene', multi: true, src: '紙本', opts: ['超遠', '遠', '中', '近', '特', '微', '空', '空拍', '其他'] },
   { id: 'io', label: 'I/O 內外', short: '內／外', type: 'text', need: 'opt', group: 'scene', keep: true, src: '紙本', opts: ['內', '外'] },
   { id: 'dn', label: 'D/N 時段', short: '時段', type: 'text', need: 'opt', group: 'scene', keep: true, src: '紙本', opts: ['晨', '日', '昏', '夜'] },
-  { id: 'fxType', label: 'CG 內容（類型）', short: '特效類型', type: 'text', need: 'must', group: 'fx', multi: true, src: '紙本', opts: ['修圖', '修 Mark', '鋼絲', 'CG', 'Key G', 'Key B', 'LED', '其他'] },
+  { id: 'fxType', label: 'CG 內容（類型）', short: '特效類型', type: 'text', need: 'must', group: 'fx', multi: true, src: '紙本', opts: ['修圖', '修 Mark', '鋼絲', 'CG', 'Key G', 'Key B', 'LED', 'AI', '其他'] },
   { id: 'fxWhat', label: '要做什麼', type: 'note', need: 'opt', group: 'fx', src: '紙本＋資料庫' },
   { id: 'fxKeep', label: '留', type: 'note', need: 'opt', group: 'fx', src: '資料庫' },
   { id: 'fxSwap', label: '換', type: 'note', need: 'opt', group: 'fx', src: '資料庫' },

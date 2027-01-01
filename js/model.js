@@ -259,6 +259,9 @@ export const docMatches = (d, q) => { const text = [d.title, d.text, d.story, d.
 // ---- 缺漏 ----
 // 推、拉、橫移才問軌道長；手持、穩定器、搖臂不用軌道。
 export const usesTrack = v => { const a = [].concat(v || []); return ['推', '拉', '橫移'].some(x => a.includes(x)) && !['手持', '穩定器', '搖臂', '空拍'].some(x => a.includes(x)); };
+// 要做攝影機追蹤的鏡頭：要合成或加 CG，而且鏡頭會動。這時機高、到主體、角度才必填；定鏡、只修圖的不強制。
+export const needsMatch = c => { const m = [].concat(c.base.move || []).filter(filled), t = [].concat(c.info.fxType || []); return m.some(x => x !== '定鏡') && ['CG', 'Key G', 'Key B'].some(x => t.includes(x)); };
+export const mustCam = (f, c, move = c.base.move) => f.need === 'must' || (f.need === 'track' && usesTrack(move)) || (f.need === 'match' && needsMatch(c));
 export function missing(shot, takes) {
   const out = [], live = liveTakes(takes, shot.id);
   for (const f of SHOT_FIELDS) {
@@ -270,8 +273,7 @@ export function missing(shot, takes) {
     const used = live.some(t => t.cams[c.name]);
     if (!c.on && !used) continue;
     for (const f of CAM_FIELDS) {
-      const must = f.need === 'must' || (f.need === 'track' && usesTrack(c.base.move));
-      if (must && !filled(c.base[f.id])) out.push({ where: 'cam', cam: c.name, id: f.id, label: `${c.name} 機${f.short || f.label}` });
+      if (mustCam(f, c) && !filled(c.base[f.id])) out.push({ where: 'cam', cam: c.name, id: f.id, label: `${c.name} 機${f.short || f.label}` });
     }
     for (const f of INFO_FIELDS) if (f.need === 'must' && !filled(c.info[f.id]) && !(f.id === 'fxType' && filled(c.info.fxWhat))) out.push({ where: 'info', cam: c.name, id: f.id, label: `${c.name} 機${f.short || f.label}` }); // CG 內容：選類型或寫要做什麼，有一個就算
   }

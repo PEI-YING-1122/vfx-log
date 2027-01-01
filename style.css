@@ -19,7 +19,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 .fix{border-bottom:1px solid var(--line);background:var(--bg);padding:8px 14px 0}.fix .photos.line{padding-bottom:8px}.fix .tabs{margin-bottom:8px}.fix .tabs>.btn{margin-left:auto;min-height:46px}
 .photos.line{display:flex;overflow-x:auto;gap:8px;-webkit-overflow-scrolling:touch;scrollbar-width:none}.photos.line::-webkit-scrollbar{display:none}.photos.line .ph{flex:0 0 104px}
 /* 手寫備註 */
-.ink{margin-top:14px}.itl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px}.itl .seg{margin:0;background:var(--pan2)}.itl .seg button{min-height:40px;padding:0 13px;white-space:nowrap}.itl .pen{width:42px;height:44px}.itl .pen i{width:24px;height:24px}
+.ink{margin-top:14px}.itl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px}.itl .seg{margin:0;background:var(--pan2)}.itl .seg button{flex:1 0 auto;min-height:40px;padding:0 13px;white-space:nowrap}.itl .pen{width:42px;height:44px}.itl .pen i{width:24px;height:24px}
 #ink{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line);touch-action:pan-y;cursor:crosshair;background:#fff}:root:not([data-theme=light]) #ink{filter:brightness(.88)}.ink p{margin-top:6px}
 /* 按鈕 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:8px 18px;border-radius:10px;background:var(--pan2);font-weight:600;white-space:nowrap;cursor:pointer}
@@ -153,3 +153,14 @@ details.in>summary{font-weight:500;color:var(--mute);font-size:15.5px}details la
 :root.h460 #view:has(.rec){display:block;overflow:auto}:root.h460 .fix+.cols{overflow:visible}:root.h460 .fix+.cols>.col{overflow:visible}:root.h460 .rec{position:sticky;bottom:0;z-index:2}:root.h460 .dock{padding:6px 14px calc(6px + env(safe-area-inset-bottom))}:root.h460 .rec{padding-top:12px}:root.h460 .now{margin-bottom:6px}:root.h460 .rb{min-height:44px}:root.h460 .dock .big{min-height:46px}:root.h460 .bar{padding:2px 14px;font-size:14px}:root.h460 .bar button{min-height:36px;padding:2px 12px}
 :root.w680 .extra{gap:6px}:root.w680 .extra .btn{padding-inline:10px;font-size:16px}:root.w680 .nno{font-size:22px}
 :root.h460 .panel .row.end{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));margin:0 -20px calc(-20px - env(safe-area-inset-bottom));padding:6px 20px calc(8px + env(safe-area-inset-bottom));z-index:1;pointer-events:none}:root.h460 .panel .row.end>*{pointer-events:auto}:root.h460.w680 .panel .row.end{background:var(--pan)}:root.h460 .keys button{min-height:40px}:root.h460 .panel .seg{margin-block:0 8px}:root.h460 .panel .val{min-height:52px}
+/* 分割畫面：第一列讓開系統的三個點；字太長先收掉按鈕上的字，場次要看得完整 */
+:root.win #bars>.bar:first-child,:root.win #bars:empty+#view>.top{padding-left:calc(68px/var(--z,1))}:root.win .obar{padding-left:68px}
+:root.w900 .top .w{display:none}
+/* 機高、到主體、角度：還沒填的提醒 */
+.later{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:10px;color:var(--must);font-size:15px}.later .chip{color:var(--ink)}.later>button:first-child{min-height:44px;text-decoration:underline;text-underline-offset:4px;color:inherit}
+/* 讀照片裡的數值 */
+.chip.mon{margin-bottom:10px}.mrs{list-style:none;margin:10px 0;padding:0}.mrs+.row.end{position:sticky;bottom:0;background:var(--pan);padding:10px 0;margin-bottom:0}.mr{border-top:1px solid var(--line);padding:8px 0}.mr .chips{margin:4px 0 4px 38px}
+.mon1{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:60px;opacity:.75}.mon1.on{opacity:1}.mon1 i{font-style:normal;font-size:26px;flex:none}.mon1 img{flex:0 1 180px;min-width:0;max-width:180px;height:54px;object-fit:contain;background:#000;border-radius:6px}.mon1 span{display:flex;flex-direction:column;min-width:0}.mon1 b{font-size:21px}.mon1 small{color:var(--mute);font-size:14px}.mon1 em{font-style:normal;color:var(--must);font-size:14px}
+:root.dropping #view::after{content:"放開就加進這張場記表";position:fixed;inset:10px;z-index:40;display:grid;place-items:center;border:3px dashed var(--ink);border-radius:16px;background:#0009;color:#fff;font-size:24px;pointer-events:none}
+/* 面板太高時，「完成」一直看得到 */
+.panel>.row.end:last-child{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));background:var(--pan);padding:10px 0 12px;margin-bottom:-12px;z-index:1}

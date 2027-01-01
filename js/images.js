@@ -22,7 +22,8 @@ export async function makeThumb(rec) {
   try { const i = await loadImg(url); return await toBuf(scaled(i, i.naturalWidth, i.naturalHeight, THUMB), 0.75); } finally { URL.revokeObjectURL(url); }
 }
 
-// 畫記：Apple Pencil 一碰到，就不再理會手指和手掌。
+// 畫記：Apple Pencil 一碰到，就不再理會手指和手掌；這次打開 App 用過筆，之後每張畫布一開始就不理手指。
+let penSeen = false;
 // 工具：pen 筆、erase 橡皮擦（擦到哪裡斷到哪裡）、select 圈選（移動、刪除、換顏色）。
 const segDist = (p, a, b) => { const x = b[0] - a[0], y = b[1] - a[1], l = x * x + y * y, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * x + (p[1] - a[1]) * y) / l)) : 0; return Math.hypot(p[0] - a[0] - t * x, p[1] - a[1] - t * y); };
 const dense = (pts, step) => pts.flatMap((p, i) => { if (!i) return [p]; const a = pts[i - 1], n = Math.ceil(Math.hypot(p[0] - a[0], p[1] - a[1]) / step) || 1; return Array.from({ length: n }, (_, k) => [a[0] + (p[0] - a[0]) * (k + 1) / n, a[1] + (p[1] - a[1]) * (k + 1) / n]); });
@@ -54,12 +55,32 @@ export function inkCanvas(ink) { const cv = document.createElement('canvas'); an
 // 筆畫存檔前去掉太密的點，檔案才不會一直變大
 const thin = pts => { const out = []; for (const p of pts) { const l = out[out.length - 1]; if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) >= 1.2) out.push(p); } const z = pts[pts.length - 1]; if (out[out.length - 1] !== z) out.push(z); return out.map(p => p.map(n => Math.round(n * 10) / 10)); };
 export const MAXH = 6000;
+// 平滑：沿著筆畫的長度取高斯平均，頭尾不動。s 是平均的範圍（畫布點數）。
+// 舊一點的 Safari 給網頁的筆尖座標只有整數，直接畫會變成一格一格的階梯，看起來就是手在抖。
+export function smooth(pts, s) {
+  const n = pts.length; if (n < 3 || !(s > 0)) return pts;
+  const L = [0]; for (let i = 1; i < n; i++) L[i] = L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let a = 0; return pts.map((p, i) => {
+    const r = Math.min(s * 2.5, L[i], L[n - 1] - L[i]); if (r < 1e-6) return p;
+    while (L[i] - L[a] > s * 2.5) a++;
+    let x = 0, y = 0, w = 0; for (let j = a; j < n && L[j] - L[i] <= r; j++) { const d = L[j] - L[i]; if (d < -r) continue; const g = Math.exp(-d * d / (2 * s * s)); x += g * pts[j][0]; y += g * pts[j][1]; w += g; }
+    return [x / w, y / w];
+  });
+}
+// 幾根手指同時點兩下（和 Goodnotes 一樣：兩指是退一步，三指是重做）。手掌、筆、有移動都不算
+export function fingerTaps(el, on, busy = () => false) {
+  let n = 0, t0 = 0, ok = true, from = new Map(), last = null;
+  el.addEventListener('touchstart', e => { if (!from.size) { n = 0; t0 = Date.now(); ok = true; } for (const t of e.changedTouches) { from.set(t.identifier, [t.clientX, t.clientY]); if (t.touchType === 'stylus' || t.radiusX > 45) ok = false; } n = Math.max(n, e.targetTouches.length); if (busy()) ok = false; }, { passive: true });
+  el.addEventListener('touchmove', e => { for (const t of e.changedTouches) { const p = from.get(t.identifier); if (p && Math.hypot(t.clientX - p[0], t.clientY - p[1]) > 14) ok = false; } }, { passive: true });
+  const end = e => { for (const t of e.changedTouches) from.delete(t.identifier); if (e.type === 'touchcancel') ok = false; if (from.size) return; const now = Date.now(); if (!ok || n < 2 || n > 3 || now - t0 > 300) { last = null; return; } if (last?.n === n && now - last.t < 450) { last = null; on(n); } else last = { n, t: now }; };
+  el.addEventListener('touchend', end, { passive: true }); el.addEventListener('touchcancel', end, { passive: true });
+}
 // opt.inline：場記表裡的手寫區。只有筆（和滑鼠）能寫，手指留給捲動；寫到底會自己變長。
 export function annotator(canvas, img, onChange, saved = [], size0 = null, onSelect = () => {}, opt = {}) {
   const W = img ? img.naturalWidth : size0?.w || 2048; let H = img ? img.naturalHeight : size0?.h || 1536; const U = opt.inline || opt.byW ? W : Math.max(W, H);
   canvas.width = W; canvas.height = H;
-  const c = canvas.getContext('2d'), hist = [];
-  let strokes = [...saved], cur = null, under = null, underOf = null, told = false, pen = false, color = opt.color || (img ? '#ff3b30' : '#111111'), size = 1, tool = opt.tool || 'pen', sel = [];
+  const c = canvas.getContext('2d'), hist = [], redo = [];
+  let strokes = [...saved], cur = null, under = null, underOf = null, told = false, pen = penSeen, color = opt.color || (img ? '#ff3b30' : '#111111'), size = 1, tool = opt.tool || 'pen', sel = [];
   const draw = (s, c = canvas.getContext('2d')) => {
     c.strokeStyle = c.fillStyle = s.color; c.lineCap = c.lineJoin = 'round'; c.lineWidth = s.w;
     const p = s.pts;
@@ -88,8 +109,10 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
   };
   const eraser = U * 0.014;
   const pick = l => { sel = l; onSelect(l.length); };
-  const done = before => { if (before) hist.push(before); if (hist.length > 60) hist.shift(); onChange(strokes.length); };
+  const done = before => { redo.length = 0; if (before) hist.push(before); if (hist.length > 60) hist.shift(); onChange(strokes.length); };
   const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  const fingers = new Set(); // 現在碰著這張畫布的手指
+  const whole = e => Number.isInteger(e.clientX) && Number.isInteger(e.clientY);
   const start = (e, p) => {
     const g = { id: e.pointerId, before: strokes };
     if (tool === 'erase') { pick([]); strokes = rub(strokes, p, p, eraser); return { ...g, mode: 'erase', last: p }; }
@@ -97,7 +120,7 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
       if (sel.length) { const [a, b, d, f] = selBox(); if (p[0] >= a && p[0] <= d && p[1] >= b && p[1] <= f) return { ...g, mode: 'move', from: p }; }
       pick([]); return { ...g, mode: 'loop', pts: [p] };
     }
-    return { ...g, mode: 'pen', color, w: U * 0.0035 * size, pts: [p] };
+    return { ...g, mode: 'pen', color, w: U * 0.0035 * size, pts: [p], raw: [p], k: W / (canvas.getBoundingClientRect().width || W), whole: whole(e), t: e.timeStamp };
   };
   // 筆畫存成小數一位；沒變的筆畫一直用同一份，不重複佔記憶體
   const norm = new WeakMap(), tidy = s => { let r = norm.get(s); if (!r) { r = { color: s.color, w: s.w, pts: s.pts.map(p => p.map(n => Math.round(n * 10) / 10)) }; norm.set(s, r); norm.set(r, r); } return r; };
@@ -106,21 +129,28 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
   const step = p => {
     if (cur.mode === 'erase') { strokes = rub(strokes, cur.last, p, eraser); cur.last = p; }
     else if (cur.mode === 'move') { const x = p[0] - cur.from[0], y = p[1] - cur.from[1]; strokes = cur.before.map((s, i) => (sel.includes(i) ? { ...s, pts: s.pts.map(q => [q[0] + x, q[1] + y]) } : s)); }
+    else if (cur.mode === 'pen') { const l = cur.raw[cur.raw.length - 1]; if (l[0] !== p[0] || l[1] !== p[1]) cur.raw.push(p); }
     else cur.pts.push(p);
   };
+  const even = g => { if (g.mode === 'pen') g.pts = smooth(g.raw, g.k * (g.whole ? 1.6 : .8)); };
   canvas.addEventListener('pointerdown', e => {
     if (opt.inline && e.pointerType === 'touch') return;
-    if (e.pointerType === 'pen' && !pen) { pen = true; if (cur) { strokes = cur.before; cur = null; } }
-    if (cur || (pen && e.pointerType === 'touch')) return;
+    if (e.pointerType === 'pen' && !pen) { pen = penSeen = true; if (cur) { strokes = cur.before; cur = null; } }
+    // 第二根手指下來就不是在寫字：剛才那一點不算
+    const second = e.pointerType === 'touch' && fingers.size > 0; if (e.pointerType === 'touch') fingers.add(e.pointerId);
+    if (cur?.touch && e.pointerType === 'touch') { strokes = cur.before; cur = null; all(); return; }
+    if (cur || (e.pointerType === 'touch' && (pen || second))) return;
     e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch { /* 筆已離開 */ }
-    cur = start(e, at(e)); all();
+    cur = start(e, at(e)); cur.touch = e.pointerType === 'touch'; all();
   });
   canvas.addEventListener('pointermove', e => {
     if (!cur || e.pointerId !== cur.id) return;
     const list = cur.mode === 'move' ? [] : e.getCoalescedEvents?.() || [];
-    for (const x of list.length ? list : [e]) step(at(x));
-    all();
+    // 有些 Safari 會把舊的點再送一次，順序亂掉線就會來回抖：時間比較早的不要
+    const t0 = cur.t, old = x => x.timeStamp > 0 && x.timeStamp < cur.t, use = list.some(x => !(x.timeStamp > 0 && x.timeStamp < t0)) ? list : [e];
+    for (const x of use) { if (x !== e && old(x)) continue; cur.t = Math.max(cur.t, x.timeStamp); if (cur.whole && !whole(x)) cur.whole = false; step(at(x)); }
+    even(cur); all();
   });
   const end = e => {
     if (!cur || e.pointerId !== cur.id) return;
@@ -130,14 +160,16 @@ export function annotator(canvas, img, onChange, saved = [], size0 = null, onSel
     all(); if (strokes !== g.before) done(g.before);
   };
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerout']) canvas.addEventListener(ev, e => fingers.delete(e.pointerId));
   all();
   return {
     // 有圈選時換顏色，改的是圈起來的字
     color(v) { if (sel.length) { const b = strokes; strokes = b.map((s, i) => (sel.includes(i) ? { ...s, color: v } : s)); all(); done(b); return true; } color = v; return false; },
     size: v => { size = v; }, tool(v) { tool = v; pick([]); all(); },
     removeSel() { const b = strokes; strokes = b.filter((s, i) => !sel.includes(i)); pick([]); all(); done(b); },
-    undo() { if (!hist.length) return; pick([]); strokes = hist.pop(); all(); onChange(strokes.length); },
-    flat() { pick([]); all(false); }, count: () => strokes.length, busy: () => !!cur, height: () => H,
+    undo() { if (cur || !hist.length) return false; pick([]); redo.push(strokes); strokes = hist.pop(); all(); onChange(strokes.length); return true; },
+    redo() { if (cur || !redo.length) return false; pick([]); hist.push(strokes); strokes = redo.pop(); all(); onChange(strokes.length); return true; },
+    flat() { pick([]); all(false); }, count: () => strokes.length, busy: () => !!cur, writing: () => !!cur && !cur.touch, height: () => H,
     // 筆還沒放開就換頁：這一筆照樣存起來
     finish() { if (!cur) return; const g = cur; cur = null; if (g.mode === 'pen') put(g); if (strokes !== g.before) done(g.before); },
     free() { if (under) under.width = under.height = 0; under = underOf = null; },

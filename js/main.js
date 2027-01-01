@@ -2,11 +2,12 @@ import { CAM_FIELDS, INFO_FIELDS, CG_FIELDS, PHOTO_KINDS, TAKE_KINDS, RESULTS, C
 import * as M from './model.js';
 import * as DB from './db.js';
 import { makeBackup, readBackup, compareBackup, absorbed, asCopy, backupName } from './backup.js';
-import { fromFile, fromCanvas, makeThumb, loadImg, annotator, inkCanvas, MAXH } from './images.js';
+import { fromFile, fromCanvas, makeThumb, loadImg, annotator, inkCanvas, fingerTaps, MAXH } from './images.js';
 import { audit, dupShots, planMerge, applyMerge, openItems, undecided, pairKey, sameName, strokeKey } from './merge.js';
 import { buildReport } from './report.js';
 import { makeXlsx, checkXlsx } from './xlsx.js';
 import { scanUi } from './scanui.js';
+import { parse } from './monitor.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,7 +84,7 @@ function commit(label, id, fn, { quiet = false, soft = false } = {}) {
   if (quiet) $('#toast').innerHTML = ''; else toast(label);
   return r;
 }
-const pushUndo = u => { S.undo.push(u); if (S.undo.length > 60) S.undo.shift(); document.querySelectorAll('[data-act=undo]').forEach(b => { b.disabled = false; }); };
+const pushUndo = u => { S.undo.push(u); const ink = S.undo.filter(x => x.ink); if (ink.length > 40) S.undo.splice(S.undo.indexOf(ink[1]), 1); /* 手寫筆數多，不要把別的復原擠掉；最早那筆留著，才退得回去 */ if (S.undo.length > 80) S.undo.shift(); document.querySelectorAll('[data-act=undo]').forEach(b => { b.disabled = false; }); };
 // 回收區裡的一筆：doc 備註文件、txt 場記表裡的文字、cfg 攝影機設定、shot 整張舊版
 const toBin = x => { const r = { id: M.uid(), at: Date.now(), ...x }; S.snaps.push(r); save({ snapshots: [r] }); };
 // 那段字原本寫在哪裡：Take 的筆記，或某一台機的欄位
@@ -270,36 +271,47 @@ function tile(f, v, act, extra = '', isMust) {
   return `<button class="tile ${has ? '' : isMust ? 'must' : 'opt'}" ${!has && isMust ? `aria-label="${esc(f.short || f.label)}，必填，還沒填"` : ''} ${act}><small>${esc(f.short || f.label)}</small><b>${has ? esc(M.showVal(f, v)) : isMust ? '　' : '—'}</b>${extra}</button>`;
 }
 // 以下的內容每台機各一份，畫面上是哪台機就改哪台
-const chips = (c, id) => { const f = shotField[id], v = [].concat(c.info[id] || []); return `<div class="chips" role="group" aria-label="${esc(f.label)}">${f.opts.map(o => `<button class="chip ${v.includes(o) ? 'on' : ''}" aria-pressed="${v.includes(o)}" data-act="chip" data-f="${id}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; };
+const chips = (c, id) => { const f = shotField[id], v = [].concat(c.info[id] || []); return `<div class="chips" role="group" aria-label="${esc(f.label)}">${[...f.opts, ...v.filter(x => !f.opts.includes(x))].map(o => `<button class="chip ${v.includes(o) ? 'on' : ''}" aria-pressed="${v.includes(o)}" data-act="chip" data-f="${id}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; };
 const note = (c, id, ph = '') => `<textarea data-note="${id}" data-cam="${esc(c.name)}" rows="2" aria-label="${esc(`${c.name} 機${shotField[id].label}`)}" placeholder="${esc(ph)}">${esc(c.info[id])}</textarea>`;
 const COLORS = [['#111111', '黑'], ['#ff3b30', '紅'], ['#ff9500', '橙'], ['#ffd60a', '黃'], ['#0f8a3c', '綠'], ['#0a6cff', '藍'], ['#a13ad6', '紫'], ['#ffffff', '白']];
 const TOOLS = [['pen', '筆'], ['erase', '橡皮擦'], ['select', '圈選']];
-// 照片列：有照片的排前面；還沒有「畫面、現場」就先放空格，有了以後再加的格子排到最後
+// 照片列：有照片的排前面；還沒有「畫面、現場」就先放空格，有了以後再加的格子排到最後。
+// 兩台機以上：每台機各有一格「A 機畫面」，放進去就記得是哪台機的。沒標是哪台機的（共用）排最前面
 function strip(s) {
-  const two = s.cams.length > 1, order = PHOTO_KINDS.map(k => k.id), ps = photoOf(s).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)), has = k => ps.some(p => p.kind === k);
-  const add = (k, l) => `<label class="ph add ${k === 'frame' && !has(k) ? 'must' : ''}"><b>＋</b><small>${l}</small><input type="file" accept="image/*" multiple data-photo="${k}"></label>`, pen = (k, l) => `<button class="ph add" data-act="sketch" data-k="${k}"><b>✎</b><small>${l}</small></button>`, main = [['frame', '畫面'], ['site', '現場']];
-  const pic = p => `<button class="ph" data-act="photo" data-id="${p.id}">${thumb(p)}<small>${esc(PHOTO_KINDS.find(k => k.id === p.kind)?.label)}${two && p.cam ? ` ${esc(p.cam)}` : ''}</small></button>`, of = k => ps.filter(p => p.kind === k).map(pic).join('');
-  return `<div class="photos line" data-scroll="strip">${main.map(([k, l]) => (has(k) ? of(k) : add(k, l))).join('')}${ps.filter(p => !main.some(([k]) => k === p.kind)).map(pic).join('')}${add('board', '分鏡')}${pen('note', '手寫')}${pen('plan', '畫平面圖')}${add('aiRef', '新場景參考')}${main.filter(([k]) => has(k)).map(([k, l]) => add(k, `再加${l}`)).join('')}</div>`;
+  const two = s.cams.length > 1, order = PHOTO_KINDS.map(k => k.id), ps = photoOf(s).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)), has = k => ps.some(p => p.kind === k), known = p => s.cams.some(c => c.name === p.cam);
+  const add = (k, l, cam) => `<label class="ph add ${k === 'frame' && !has(k) ? 'must' : ''}"><b>＋</b><small>${esc(l)}</small><input type="file" accept="image/*" multiple data-photo="${k}" ${cam ? `data-cam="${esc(cam)}"` : ''}></label>`, pen = (k, l) => `<button class="ph add" data-act="sketch" data-k="${k}"><b>✎</b><small>${l}</small></button>`;
+  const pic = p => { const l = PHOTO_KINDS.find(k => k.id === p.kind)?.label || ''; return `<button class="ph" data-act="photo" data-id="${p.id}">${thumb(p)}<small>${esc(two && p.cam ? `${p.cam} 機${l}` : l)}</small></button>`; }, pics = f => ps.filter(f).map(pic).join('');
+  const cams = two ? s.cams.filter(c => c.on || ps.some(p => p.kind === 'frame' && p.cam === c.name)) : [], own = c => ps.some(p => p.kind === 'frame' && p.cam === c.name);
+  const front = two ? pics(p => p.kind === 'frame' && !known(p)) + cams.map(c => (own(c) ? pics(p => p.kind === 'frame' && p.cam === c.name) : add('frame', `${c.name} 機畫面`, c.name))).join('') : has('frame') ? pics(p => p.kind === 'frame') : add('frame', '畫面');
+  const more = (two ? cams.filter(own).map(c => add('frame', `再加 ${c.name} 機畫面`, c.name)).join('') : has('frame') ? add('frame', '再加畫面') : '') + (has('site') ? add('site', '再加現場') : '');
+  return `<div class="photos line" data-scroll="strip">${front}${has('site') ? pics(p => p.kind === 'site') : add('site', '現場')}${pics(p => !['frame', 'site'].includes(p.kind))}${add('board', '分鏡')}${pen('note', '手寫')}${pen('plan', '畫平面圖')}${add('aiRef', '新場景參考')}${navigator.clipboard?.read ? '<button class="ph add" data-act="paste"><b>⎘</b><small>貼上圖片</small></button>' : ''}${more}</div>`;
 }
 
 // 同一個資料夾裡的順序：清單照場次排就照場次，其他照建立的先後
 const siblings = s => M.sortShots(mineShots().filter(x => M.dirKey(x) === M.dirKey(s)), S.set.sortShot === 'scene' ? 'scene' : 'new');
+// 讀照片裡的數值：這幾項監看螢幕上通常都有
+// 開發中，先不顯示（使用者 2027-01-01）。測試時網址加 ?dev=photo 才會出現
+const PHOTO_READ = new URLSearchParams(location.search).get('dev') === 'photo';
+const READ = ['focal', 'aperture', 'iso', 'shutter', 'wb', 'fps', 'res'];
+const monOf = (s, c) => (!PHOTO_READ || S.trial || typeof OffscreenCanvas === 'undefined' ? null : photoOf(s, 'frame').filter(p => !p.cam || p.cam === c.name).pop());
+const LATER = CAM_FIELDS.filter(f => f.later), laterLeft = c => LATER.filter(f => M.mustCam(f, c) && !filled(M.effective(c)[f.id]));
 function vShot() {
   const s = shot(), t = live(s.id), miss = M.missing(s, S.takes), c = s.cams.find(x => x.name === S.cam) || s.cams[0];
   S.cam = c.name;
-  const eff = M.effective(c), isMust = f => f.need === 'must' || (f.need === 'track' && M.usesTrack(eff.move));
+  const eff = M.effective(c), isMust = f => M.mustCam(f, c, eff.move);
   const camTile = f => tile(f, eff[f.id], `data-act="field" data-l="cam" data-f="${f.id}"`, f.id in c.diff ? '<i>有變動</i>' : '', isMust(f));
   const shotTile = id => tile(shotField[id], s[id], `data-act="field" data-l="shot" data-f="${id}"`, '', shotField[id].need === 'must'), infoTile = id => tile(shotField[id], c.info[id], `data-act="field" data-l="info" data-f="${id}"`, '', shotField[id].need === 'must');
   const left = miss.filter(m => ['cam', 'shot', 'info'].includes(m.where)).length, r = roll();
-  const nextNo = M.upcomingNo(s, t), two = s.cams.length > 1, inMain = f => f.need === 'must' || (f.need === 'track' && (isMust(f) || filled(eff.track))) || (f.id === 'board' && two), who = two ? ` <small>${esc(c.name)} 機</small>` : '';
+  const nextNo = M.upcomingNo(s, t), two = s.cams.length > 1, inMain = f => (f.need === 'must' && !f.later) || (f.need === 'track' && (isMust(f) || filled(eff.track))) || (f.id === 'board' && two), who = two ? ` <small>${esc(c.name)} 機</small>` : '';
   const det = (id, title, body, cnt) => `<details class="sec" data-open="${id}" ${S.open[id] ? 'open' : ''}><summary>${title}${who}${cnt ? `<small>已填 ${cnt}</small>` : ''}</summary>${body}</details>`;
   const cnt = ids => ids.filter(i => filled(c.info[i])).length, sibs = siblings(s), at = sibs.indexOf(s), prev = sibs[at - 1], next = sibs[at + 1];
   const cgFrom = !CG_FIELDS.some(k => filled(c.info[k])) && s.cams.find(x => x !== c && CG_FIELDS.some(k => filled(x.info[k])));
-  return top(`<button class="btn" data-act="go" data-v="day" aria-label="回到清單">‹ <b>${dirName(s)}</b></button>${zoomBtn}`, `<button class="btn ghost ttl" data-act="editShot"><b>${esc(M.sceneLabel(s))}</b></button><small id="st"></small>`, `${undoBtn()}<button class="btn" data-act="goShot" data-id="${prev?.id || ''}" ${prev ? '' : 'disabled'}>‹ 上一顆</button>${next ? `<button class="btn" data-act="goShot" data-id="${next.id}">下一顆 ›</button>` : '<button class="btn" data-act="newShot">＋ 下一顆</button>'}`)
+  return top(`<button class="btn" data-act="go" data-v="day" aria-label="回到清單">‹ <b>${dirName(s)}</b></button>${zoomBtn}`, `<button class="btn ghost ttl" data-act="editShot"><b>${esc(M.sceneLabel(s))}</b></button><small id="st"></small>`, `${undoBtn()}<button class="btn" data-act="goShot" data-id="${prev?.id || ''}" ${prev ? '' : 'disabled'} aria-label="上一顆">‹<span class="w"> 上一顆</span></button>${next ? `<button class="btn" data-act="goShot" data-id="${next.id}">下一顆 ›</button>` : '<button class="btn" data-act="newShot">＋ 下一顆</button>'}`)
   + `<div class="fix">${strip(s)}<div class="tabs">${s.cams.map(x => `<button class="tab ${x === c ? 'on' : ''}" data-act="cam" data-v="${esc(x.name)}">${esc(x.name)} 機${filled(x.base.model) ? `<small>${esc(x.base.model)}</small>` : ''}</button>`).join('')}<button class="tab plus" data-act="addCam">＋ 加一台</button>${left ? `<button class="btn pri" data-act="chain">依序填</button>` : ''}</div></div>
 <div class="cols" data-scroll="C"><section class="col" data-scroll="L">
-${twin(s)}${dupBox(dups().filter(d => d.a.shot === s || d.b.shot === s))}<div class="sec"><div class="tiles">${CAM_FIELDS.filter(inMain).map(camTile).join('')}</div>
-<details class="in" data-open="cam" ${S.open.cam ? 'open' : ''}><summary>機型、鏡頭型號、對焦距離、濾鏡${two ? '' : '、分鏡'}</summary><div class="tiles">${CAM_FIELDS.filter(f => !inMain(f)).map(camTile).join('')}</div>${two ? `<button class="btn ghost" data-act="rmCam">移除 ${esc(c.name)} 機</button>` : ''}</details></div>
+${twin(s)}${dupBox(dups().filter(d => d.a.shot === s || d.b.shot === s))}<div class="sec">${monOf(s, c) && READ.some(k => !filled(eff[k])) ? `<button class="chip mon" data-act="mon" data-id="${monOf(s, c).id}">從「畫面」照片讀數值</button>` : ''}<div class="tiles">${CAM_FIELDS.filter(inMain).map(camTile).join('')}</div>
+${laterLeft(c).length ? `<div class="later"><button data-act="laterOpen">${laterLeft(c).map(f => esc(f.short)).join('、')}還沒填（要做攝影機追蹤）</button><button class="chip" data-act="unkAll">${laterLeft(c).length > 1 ? '這幾項都沒量' : '沒量'}</button></div>` : ''}
+<details class="in" data-open="cam" ${S.open.cam ? 'open' : ''}><summary>機高、到主體、角度、機型、鏡頭型號、對焦距離、濾鏡${two ? '' : '、分鏡'}</summary><div class="tiles">${CAM_FIELDS.filter(f => !inMain(f)).map(camTile).join('')}</div>${two ? `<button class="btn ghost" data-act="rmCam">移除 ${esc(c.name)} 機</button>` : ''}</details></div>
 <div class="sec"><div class="${filled(c.info.fxType) || c.info.fxWhat ? '' : 'mbox'}" id="cg"><h3>CG 內容${who}</h3>${cgFrom ? `<button class="chip copy" data-act="copyCg" data-v="${esc(cgFrom.name)}">照抄 ${esc(cgFrom.name)} 機的 CG 內容</button>` : ''}${chips(c, 'fxType')}${note(c, 'fxWhat', '要做什麼（可以用筆寫）')}</div>
 <details class="in" data-open="fx" ${S.open.fx ? 'open' : ''}><summary>留、換、加、難度</summary><label>留${note(c, 'fxKeep')}</label><label>換${note(c, 'fxSwap')}</label><label>加${note(c, 'fxAdd')}</label><label>難度</label>${chips(c, 'fxHard')}</details></div>
 <div class="sec"><h3>備註${who}</h3><div class="chips">${QUICK.remark.map(q => `<button class="chip ${words(c.info.remark).includes(q) ? 'on' : ''}" data-act="quick" data-v="${esc(q)}">${esc(q)}</button>`).join('')}</div>${note(c, 'remark', '打字')}
@@ -398,6 +410,9 @@ function renderSheet() {
   const p = el.querySelector('.panel'); p.scrollTop = old; fillImgs(); scan.fill();
 }
 const head = (t, sub = '', x = '取消') => `<div class="ph0"><h2>${t}</h2>${sub ? `<small>${sub}</small>` : ''}<button class="btn ghost" data-act="cancel">${x}</button></div>`;
+// 在「完成」「放進去」連點兩下時，面板已經換成「從下一條／一起改」，第二下會剛好按到、改掉記過的 Take。所以同一個位置的第二下不算
+let taps = []; const twice = () => taps.length > 1 && taps[1].t - taps[0].t < 700 && Math.hypot(taps[1].x - taps[0].x, taps[1].y - taps[0].y) < 40;
+document.addEventListener('click', e => { taps = [taps[taps.length - 1], { t: e.timeStamp, x: e.clientX, y: e.clientY }].filter(Boolean); }, true);
 const camList = l => shot().cams.map(c => c.name).filter(n => l.includes(n)).join('、');
 const recent = f => (S.set.recents[f.id] || []).filter(v => !(f.opts || []).includes(v));
 
@@ -410,12 +425,12 @@ const sheets = {
     if (f.type === 'date') return `${hd}<input type="date" id="dateIn" value="${esc(h.a)}"><div class="row end"><button class="btn pri" data-act="ok">完成</button></div>`;
     if (f.type === 'text') {
       const cur = [].concat(h.sel || []), opts = [...new Set([...(f.opts || []), ...(S.set.recents[f.id] || []), ...cur])];
-      return `${hd}<div class="chips lg">${opts.map(o => `<button class="chip ${cur.includes(o) ? 'on' : ''}" data-act="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div><div class="row"><input id="other" autocomplete="off" placeholder="其他（可以用筆寫）" value="${esc(h.other || '')}"><button class="btn ${f.multi || h.other ? 'pri' : ''}" data-act="ok">完成</button>${cur.length ? '<button class="btn ghost" data-act="clear">清空</button>' : ''}</div>`;
+      return `${hd}<div class="chips lg">${opts.map(o => `<button class="chip ${cur.includes(o) ? 'on' : ''}" data-act="opt" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div><div class="row"><input id="other" autocomplete="off" placeholder="${f.id === 'fxType' ? '其他類型。要做什麼請寫在頁面上' : '其他（可以用筆寫）'}" value="${esc(h.other || '')}"><button class="btn ${f.multi || h.other ? 'pri' : ''}" data-act="ok">完成</button>${cur.length ? '<button class="btn ghost" data-act="clear">清空</button>' : ''}</div>`;
     }
     const range = f.move || f.zoom, sho = f.type === 'shotno', one = (v, i) => `<button class="val ${h.i === i ? 'on' : ''}" data-act="slot" data-v="${i}">${h.range ? `<small>${i ? '終點' : '起點'}</small>` : ''}<b>${esc(filled(v) ? v : '　')}</b><span>${esc(f.unit || '')}</span></button>`;
     return `${hd}${range ? `<div class="seg"><button class="${h.range ? '' : 'on'}" data-act="range" data-v="">固定</button><button class="${h.range ? 'on' : ''}" data-act="range" data-v="1">${f.zoom ? '有變焦' : '有移動'}（起點 → 終點）</button></div>` : ''}
 <div class="two"><div><div class="vals">${one(h.a, 0)}${h.range ? one(h.b, 1) : ''}</div>${keypad(sho ? '' : f.signed ? 'sign' : 'dec')}${sho ? letters : ''}</div>
-<div>${recent(f).length ? `<h4>最近用過</h4><div class="chips lg">${recent(f).slice(0, 6).map(o => `<button class="chip" data-act="num" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div><h4>常用</h4>` : ''}<div class="chips lg">${(f.opts || []).map(o => `<button class="chip ${o === (h.i ? h.b : h.a) ? 'on' : ''}" data-act="num" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>${f.unk ? `<div class="chips lg"><button class="chip" data-act="unk">沒量到</button></div>` : ''}</div></div>
+<div>${recent(f).length ? `<h4>最近用過</h4><div class="chips lg">${recent(f).slice(0, 6).map(o => `<button class="chip" data-act="num" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div><h4>常用</h4>` : ''}<div class="chips lg">${(f.opts || []).map(o => `<button class="chip ${o === (h.i ? h.b : h.a) ? 'on' : ''}" data-act="num" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>${f.unk ? `<div class="chips lg"><button class="chip" data-act="unk">沒量到</button>${f.later && h.t.l === 'cam' && laterLeft(shot().cams.find(x => x.name === h.t.cam)).length > 1 ? '<button class="chip" data-act="unkAll">機高、到主體、角度都沒量</button>' : ''}</div>` : ''}</div></div>
 <div class="row end">${filled(h.a) ? '<button class="btn ghost" data-act="clear">清空</button>' : ''}<button class="btn pri" data-act="ok">完成</button></div>`;
   },
   scope(h) {
@@ -479,6 +494,19 @@ ${t.kind === 'take' || add.length ? `<div class="chips">${t.kind === 'take' ? '<
   proj() { return `${head('新專案')}<div class="row"><input id="other" autocomplete="off" placeholder="專案名稱"><button class="btn pri" data-act="addProj">建立</button></div>`; },
   no(h) { return `${head(h.take ? '改 Take 號碼' : '下一條是 Take 幾？', '和場記板一致')}<div class="two"><div><div class="vals"><button class="val on"><b>${esc(h.a || '　')}</b></button></div>${keypad('')}</div><div></div></div><div class="row end"><button class="btn pri" data-act="noOk">完成</button></div>`; },
   renProj(h) { return `${head('改專案名稱')}<div class="row"><input id="other" autocomplete="off" value="${esc(h.v || S.set.project)}"><button class="btn pri" data-act="renProjOk">${h.join ? '併在一起' : '完成'}</button></div>${h.join ? `<p class="warn">已經有「${esc(h.join)}」。要把「${esc(S.set.project)}」的 ${mineShots().length} 張場記表全部併進去嗎？併了不能分開，建議先備份。兩邊攝影機設定不同的，保留「${esc(h.join)}」的。</p>` : ''}`; },
+  mon(h) {
+    const c = shot().cams.find(x => x.name === h.cam), eff = M.effective(c), q = roll()[h.cam], next = q && filled(q.clip) ? M.fileName(h.cam, q) : '';
+    const hd = head('照片裡的數值', h.st === 'done' && h.rows.length ? `放進 ${esc(h.cam)} 機` : '', h.st === 'done' ? '不要了' : '取消');
+    if (h.st === 'need') return `${hd}<p>第一次用要先下載辨識檔，約 ${scan.size} MB，只要下載一次。照片不會離開這台裝置。</p>${h.err ? `<p class="warn">${esc(h.err)}</p>` : ''}<div class="row end"><button class="btn pri" data-act="monGet">下載</button></div>`;
+    if (h.st === 'busy') return `${hd}<p class="busy" id="scanprog">${h.dl ? '下載中…' : '讀照片中，大約十秒內'}</p>`;
+    if (h.st === 'err') return `${hd}<p class="warn">${esc(h.err)}</p>`;
+    if (!h.rows.length) return `${hd}<p>這張照片沒有讀到攝影機的數值。</p><p class="mute">要拍到監看螢幕上的字，例如 24FPS、800EI、5600K。照片太斜、反光、太遠會讀不到。這張照片不受影響，數值請用點的填。</p>`;
+    if (h.ask) return `${head('這幾項和已經記的不一樣', `${esc(h.cam)} 機已經記了 ${live(S.shotId).filter(t => t.cams[h.cam]).length} 條`)}<p>${h.ask.map(f => `${esc(camField[f].short || camField[f].label)}：${esc(M.showVal(camField[f], eff[f]))} → ${esc(h.rows.find(r => r.f === f).v)}`).join('<br>')}</p><button class="choice" data-act="monPut" data-v="next"><b>從下一條開始改</b><span>現場真的換了設定。之前記的不動。</span></button><button class="choice" data-act="monPut" data-v="all"><b>之前填錯了，一起改</b><span>已經記的也跟著改。</span></button>`;
+    const row = (r, i) => { const file = r.f === 'file', f = camField[r.f], v = file ? M.fileName(r.v.cam, r.v) : M.showVal(f, r.v), no = monNo(h, r), mates = monSync(h, r), was = no ? esc(no) : file ? (next ? (next === v ? '和下一條檔號一樣' : `下一條現在是 ${esc(next)}`) : '會放到下一條檔號') : filled(eff[r.f]) ? (M.same(eff[r.f], r.v) ? '和現在一樣' : `現在是 ${esc(M.showVal(f, eff[r.f]))}`) : '', also = mates.length && r.on && !M.same(eff[r.f], r.v) ? `${esc(camList(mates))} 機也一起改` : ''; return `<li class="mr"><button class="mon1 ${r.on ? 'on' : ''}" data-act="monOn" data-v="${i}" aria-pressed="${r.on}" ${no ? 'disabled' : ''}><i>${r.on ? '☑' : no ? '–' : '☐'}</i><img src="${r.pic}" alt=""><span><small>${file ? '檔號' : esc(f.short || f.label)}</small><b>${esc(v)}</b>${r.sure ? '' : '<em>看不太清楚，請對照左邊的圖</em>'}${was ? `<small>${was}</small>` : ''}${also ? `<small>${also}</small>` : ''}</span></button>${r.alt.length ? `<div class="chips">${r.alt.map((a, k) => `<button class="chip ${M.same(a, r.v) ? 'on' : ''}" data-act="monAlt" data-v="${i}" data-k="${k}">${esc(file ? M.fileName(a.cam, a) : M.showVal(f, a))}</button>`).join('')}</div>` : ''}</li>`; };
+    const n = h.rows.filter(r => r.on).length;
+    return `${hd}${shot().cams.length > 1 ? `<div class="seg" role="group" aria-label="放進哪台機">${shot().cams.map(x => `<button class="${x.name === h.cam ? 'on' : ''}" data-act="monCam" data-v="${esc(x.name)}">${esc(x.name)} 機</button>`).join('')}</div>` : ''}${monOther(h).length ? `<p class="warn">照片裡有 ${esc(monOther(h).join('、'))} 機的檔號，不確定是不是 ${esc(h.cam)} 機的設定，所以都沒有先打勾。</p>` : ''}<p class="mute">打勾的才會放進去。請和左邊的圖對一下。</p><ul class="mrs">${h.rows.map(row).join('')}</ul><div class="row end"><button class="btn pri" data-act="monPut" ${n ? '' : 'disabled'}>${n ? `放進去（${n} 項）` : '沒有勾選'}</button></div>`;
+  },
+  pics(h) { return `${head('這張圖要放在哪裡？', `${h.files.length} 張`)}<div class="chips lg">${PHOTO_KINDS.flatMap(k => (k.id === 'frame' && shot().cams.length > 1 ? [...shot().cams.map(c => ['frame', `${c.name} 機畫面`, c.name]), ['frame', '畫面（共用）']] : [[k.id, k.label]])).map(([k, l, c]) => `<button class="chip" data-act="picsOk" data-v="${k}" ${c ? `data-cam="${esc(c)}"` : ''}>${esc(l)}</button>`).join('')}</div>`; },
   miss() { return `${head('還缺這些', '', '關閉')}<ul class="miss">${M.missing(shot(), S.takes).map(m => `<li>${esc(m.label)}</li>`).join('')}</ul>`; },
   addCam() {
     const m = Object.fromEntries((cfgOf()?.cams || []).map(c => [c.name, c])), l = CAM_NAMES.filter(n => !shot().cams.some(c => c.name === n)).sort((a, b) => !!m[b] - !!m[a]);
@@ -517,7 +545,7 @@ function finishField(v) {
 }
 function after() { if (S.chain && !S.sheet) nextChain(); else renderSheet(); }
 function nextChain() {
-  const list = M.missing(shot(), S.takes).filter(m => ['cam', 'info', 'shot'].includes(m.where) && !S.chain.skip.has(`${m.cam || ''}/${m.id}`)).sort((a, b) => (a.where === 'shot') - (b.where === 'shot')); // 一台機填完再換下一台
+  const ord = m => shot().cams.findIndex(c => c.name === m.cam), list = M.missing(shot(), S.takes).filter(m => ['cam', 'info', 'shot'].includes(m.where) && !S.chain.skip.has(`${m.cam || ''}/${m.id}`)).sort((a, b) => (a.where === 'shot') - (b.where === 'shot') || ord(a) - ord(b) || !!camField[a.id]?.later - !!camField[b.id]?.later); // 一台機填完再換下一台
   if (!list.length) { S.chain = null; S.sheet = null; render(); const n = M.missing(shot(), S.takes).length; return toast(n ? `還有 ${n} 項沒填，之後再補` : '都齊了'); }
   S.chain.left = list.length;
   const m = list[0]; if (m.cam) S.cam = m.cam;
@@ -592,7 +620,17 @@ function fileOk(mode) {
 }
 
 /* ---------- 照片 ---------- */
-async function addPhotos(files, kind, takeId) {
+// 從別的 App（Goodnotes、照片、檔案）把圖拖到場記表上。放在空格上就直接進那一類，放在其他地方就問一次
+const askPics = files => { S.sheet = { type: 'pics', files }; renderSheet(); };
+const dropOn = e => S.view === 'shot' && !S.over && !S.sheet && [...(e.dataTransfer?.types || [])].includes('Files');
+let dropT; const dropMark = on => { clearTimeout(dropT); document.documentElement.classList.toggle('dropping', on); if (on) dropT = setTimeout(dropMark, 600, false); };
+document.addEventListener('dragover', e => { if (e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); /* 不擋的話，瀏覽器會把整頁換成那張圖 */ if (dropOn(e)) { e.dataTransfer.dropEffect = 'copy'; dropMark(true); } });
+document.addEventListener('drop', e => {
+  if (![...(e.dataTransfer?.types || [])].includes('Files')) return; e.preventDefault(); dropMark(false); if (!dropOn(e)) return toast(S.view === 'shot' ? '先關掉現在的面板，再拖一次' : '先打開一張場記表，再把圖拖進來');
+  const f = [...e.dataTransfer.files].filter(x => /^image\//.test(x.type)), k = e.target.closest?.('.ph')?.querySelector('[data-photo]')?.dataset.photo || { note: 'note', plan: 'plan' }[e.target.closest?.('.ph')?.dataset.k];
+  if (!f.length) return toast(e.dataTransfer.files.length ? '只能放圖片。PDF 請先存成圖片，或用「讀手寫場記表」' : '那個 App 沒有把圖給過來。請改用拷貝、貼上，或先存到照片'); if (k) addPhotos(f, k, null, e.target.closest('.ph').querySelector('[data-photo]')?.dataset.cam); else askPics(f);
+});
+async function addPhotos(files, kind, takeId, cam) {
   const id = S.shotId; let n = 0;
   for (const f of files) {
     toast(`處理照片 ${++n} / ${files.length}`);
@@ -600,10 +638,35 @@ async function addPhotos(files, kind, takeId) {
       const rec = await fromFile(f, M.uid());
       await persist({ photos: [rec] }); // 照片先存好，才掛到鏡頭上
       splitText();
-      commit('已加照片', id, () => S.shots.find(s => s.id === id).photos.push({ id: rec.id, kind, takeId: takeId || null, at: Date.now(), by: S.set.recorder, deletedAt: null }), { soft: true });
+      commit('已加照片', id, () => S.shots.find(s => s.id === id).photos.push({ id: rec.id, kind, takeId: takeId || null, at: Date.now(), by: S.set.recorder, deletedAt: null, ...(cam ? { cam } : {}) }), { soft: true });
       splitText();
     } catch (e) { toast(`有一張沒加進來：${e.message || '讀不到'}`); }
   }
+}
+/* 讀照片裡的數值 */
+// 一定是沒填過的才先勾好；和現在不一樣的、看不太清楚的，都要人自己勾
+const fileUsed = f => projTakes().some(t => { const c = t.cams[f.cam]; return c && filled(c.clip) && Number(c.card) === f.card && Number(c.clip) === f.clip; });
+// 照片裡的檔號是別台機的，或同時拍到兩台：設定是哪一台的說不準
+const monOther = h => { const f = h.rows.find(r => r.f === 'file'); return f ? [...new Set([f.v, ...f.alt].map(v => v.cam))].filter(c => c !== h.cam) : []; };
+// 檔號能不能放：別台機的、已經記過的都不行
+const monNo = (h, r) => (r.f !== 'file' ? '' : r.v.cam !== h.cam ? `照片是 ${r.v.cam} 機的，這裡是 ${h.cam} 機，不能放` : fileUsed(r.v) ? '這個檔號已經記過了，不能放' : '');
+// 照專案的規則：ISO 這類多台機一起改。值一樣或還沒填的才跟
+const monSync = (h, r) => (camField[r.f]?.sync ? M.syncMates(shot(), h.cam, r.f) : []);
+function monMark(h) { const c = shot().cams.find(x => x.name === h.cam), eff = M.effective(c), other = monOther(h).length; for (const r of h.rows) { if (monNo(h, r)) r.on = false; else if (!r.touched) r.on = !other && r.sure && r.f !== 'file' && !filled(eff[r.f]); } } // 人動過的勾不改。檔號一律不先勾：拍照當下螢幕上的可能是上一條
+async function openMon(id) {
+  const s = shot(), p = s.photos.find(x => x.id === id), h = S.sheet = { type: 'mon', id, sid: s.id, cam: s.cams.some(c => c.name === p.cam) ? p.cam : S.cam, st: 'busy', rows: [] }, on = () => S.sheet === h && S.shotId === h.sid; renderSheet();
+  try {
+    if (!(await scan.ready())) { h.st = 'need'; return on() && renderSheet(); }
+    const r = await DB.get('photos', id); if (!r) throw Error('照片讀不到');
+    const blob = new Blob([r.buf], { type: r.type }), rows = parse(await scan.words(blob)); if (!on()) return;
+    const url = URL.createObjectURL(blob); try {
+      const im = rows.length && await loadImg(url), cv = document.createElement('canvas');
+      for (const x of rows) { const m = (x.box.y2 - x.box.y1) * .25, a = Math.max(0, x.box.x1 - m), b = Math.max(0, x.box.y1 - m), w = Math.min(im.naturalWidth, x.box.x2 + m) - a, t = Math.min(im.naturalHeight, x.box.y2 + m) - b, k = Math.min(3, 96 / t, 420 / w); cv.width = Math.max(1, w * k); cv.height = Math.max(1, t * k); cv.getContext('2d').drawImage(im, a, b, w, t, 0, 0, cv.width, cv.height); x.pic = cv.toDataURL('image/jpeg', .85); }
+      cv.width = cv.height = 0;
+    } finally { URL.revokeObjectURL(url); }
+    const f = rows.find(x => x.f === 'file' && x.sure); if (h.cam !== p.cam && f && s.cams.some(c => c.name === f.v.cam)) h.cam = f.v.cam; // 檔名開頭就是哪台機
+    Object.assign(h, { st: 'done', rows }); monMark(h); renderSheet();
+  } catch (e) { if (on()) { Object.assign(h, { st: 'err', err: e.message === '記憶體不夠' ? '記憶體不夠，請先關掉其他 App 再試。' : e.message === '已停止' ? '已停止' : `讀不出來：${e.message || ''}` }); renderSheet(); } }
 }
 async function openPhoto(id) {
   const r = await DB.get('photos', id); if (!r) return toast('照片讀不到');
@@ -611,7 +674,7 @@ async function openPhoto(id) {
 }
 function showPhoto() {
   const { id, url } = S.over, p = shot().photos.find(x => x.id === id); if (!p) return closeOver();
-  $('#over').innerHTML = `<div class="viewer"><div class="obar"><button class="btn" data-act="closeOver">‹ 關閉</button><div class="chips">${PHOTO_KINDS.map(k => `<button class="chip ${k.id === p.kind ? 'on' : ''}" data-act="phKind" data-v="${k.id}">${k.label}</button>`).join('')}</div>${shot().cams.length > 1 ? `<div class="seg" role="group" aria-label="哪台機的">${['', ...shot().cams.map(c => c.name)].map(n => `<button class="${(p.cam || '') === n ? 'on' : ''}" data-act="phCam" data-v="${esc(n)}">${n ? `${esc(n)} 機` : '共用'}</button>`).join('')}</div>` : ''}<button class="btn pri" data-act="draw">${S.over.ink ? '修改手寫' : '在照片上寫'}</button><button class="btn ghost" data-act="delPhoto">刪除</button></div><div class="stage"><img src="${url}" alt="照片"></div></div>`;
+  $('#over').innerHTML = `<div class="viewer"><div class="obar"><button class="btn" data-act="closeOver">‹ 關閉</button><div class="chips">${PHOTO_KINDS.map(k => `<button class="chip ${k.id === p.kind ? 'on' : ''}" data-act="phKind" data-v="${k.id}">${k.label}</button>`).join('')}</div>${shot().cams.length > 1 ? `<div class="seg" role="group" aria-label="哪台機的">${['', ...shot().cams.map(c => c.name)].map(n => `<button class="${(p.cam || '') === n ? 'on' : ''}" data-act="phCam" data-v="${esc(n)}">${n ? `${esc(n)} 機` : '共用'}</button>`).join('')}</div>` : ''}<button class="btn pri" data-act="draw">${S.over.ink ? '修改手寫' : '在照片上寫'}</button>${PHOTO_READ && p.kind === 'frame' && !S.trial && typeof OffscreenCanvas !== 'undefined' ? `<button class="btn" data-act="mon" data-id="${p.id}">讀照片裡的數值</button>` : ''}<button class="btn ghost" data-act="delPhoto">刪除</button></div><div class="stage"><img src="${url}" alt="照片"></div></div>`;
 }
 // 打開畫布。存過的手寫會把筆畫和底圖分開載入，所以之前寫的都還能擦、能圈選。
 // draft：沒存完的草稿，或場記表裡的手寫備註（kind 是 ink，cam 是哪台機）。
@@ -632,10 +695,11 @@ async function openDraw(photoId, kind, draft = null) {
   S.over = { url, sid: S.shotId, draw: true, kind, photoId, base, had, cam: draft?.cam, seen: draft?.seen, dk: draft?.k, dirty: false, busy: false };
   const first = img ? '#ff3b30' : '#111111';
   document.activeElement?.blur(); $('#view').inert = $('#sheet').inert = true; // 底下的文字框不搶筆
-  $('#over').innerHTML = `<div class="viewer drawing"><div class="obar"><button class="btn" data-act="noDraw">不存</button><div class="seg tl">${TOOLS.map(([k, l], i) => `<button class="${i ? '' : 'on'}" data-act="tool" data-v="${k}">${l}</button>`).join('')}</div><div class="pens">${COLORS.map(([c, n]) => `<button class="pen ${c === first ? 'on' : ''}" data-act="pen" data-v="${c}" aria-label="${n}"><i style="background:${c}"></i></button>`).join('')}</div><button class="chip" data-act="thick">粗筆</button><button class="chip" data-act="penUndo">退一步</button>${kind === 'ink' ? '<button class="chip" data-act="inkMove" data-v="-1">往上 ↑</button><button class="chip" data-act="inkMove" data-v="1">往下 ↓</button>' : ''}<button class="chip" data-act="rmSel" id="rmSel" hidden>刪除圈選</button><button class="btn pri" data-act="saveDraw">存起來</button></div><div class="stage ${kind === 'ink' ? 'tall' : ''}"><canvas id="cv"></canvas></div></div>`;
+  $('#over').innerHTML = `<div class="viewer drawing"><div class="obar"><button class="btn" data-act="noDraw">不存</button><div class="seg tl">${TOOLS.map(([k, l], i) => `<button class="${i ? '' : 'on'}" data-act="tool" data-v="${k}">${l}</button>`).join('')}</div><div class="pens">${COLORS.map(([c, n]) => `<button class="pen ${c === first ? 'on' : ''}" data-act="pen" data-v="${c}" aria-label="${n}"><i style="background:${c}"></i></button>`).join('')}</div><button class="chip" data-act="thick">粗筆</button><button class="chip" data-act="penUndo">退一步</button><button class="chip" data-act="penRedo">重做</button>${kind === 'ink' ? '<button class="chip" data-act="inkMove" data-v="-1">往上 ↑</button><button class="chip" data-act="inkMove" data-v="1">往下 ↓</button>' : ''}<button class="chip" data-act="rmSel" id="rmSel" hidden>刪除圈選</button><button class="btn pri" data-act="saveDraw">存起來</button></div><div class="stage ${kind === 'ink' ? 'tall' : ''}"><canvas id="cv"></canvas></div></div>`;
   // iPad 長按、雙擊會跳出選取和放大鏡，寫字時全部擋掉
   const stage = $('#over .stage'); for (const ev of ['touchstart', 'touchmove', 'touchend', 'dblclick', 'contextmenu', 'selectstart']) stage.addEventListener(ev, e => e.preventDefault(), { passive: false });
   S.over.pad = annotator($('#cv'), img, () => { S.over.dirty = true; saveDraft(); }, strokes, size, n => { $('#rmSel').hidden = !n; }, { byW: kind === 'ink', grow: kind === 'ink', onFull: inkFull });
+  fingerTaps(stage, n => { const p = S.over?.pad; if (p && (n === 2 ? p.undo() : p.redo())) toast(n === 2 ? '退一步' : '重做'); }, () => S.over?.pad?.writing());
   bars();
 }
 // 每畫一筆就存草稿，切走、沒電都還在。每張手寫各一份，不會互相蓋掉。
@@ -700,7 +764,7 @@ async function saveDraw() {
 }
 /* 場記表裡的手寫備註：直接寫在頁面上，每一筆馬上存 */
 const INK_W = 1200, INK_H = 640;
-let inkPad = null, inkAt = 0, inkFrom = 0, inkTop = null, inkTopOf = '';
+let inkPad = null, inkAt = 0, inkTop = null, inkTopOf = '';
 const inkFull = () => toast('手寫備註寫滿了，接下來請用上面的「手寫」另外開一張');
 function mountInk() {
   const cv = $('#ink'); inkPad?.free(); inkPad = null; if (!cv) return;
@@ -709,7 +773,17 @@ function mountInk() {
   // 筆：不捲動、不跳出選取和「隨手寫」；手指：照常捲動頁面
   for (const ev of ['touchstart', 'touchmove']) cv.addEventListener(ev, e => { if ([...e.changedTouches].some(t => t.touchType === 'stylus')) e.preventDefault(); }, { passive: false });
   for (const ev of ['dblclick', 'contextmenu', 'selectstart']) cv.addEventListener(ev, e => e.preventDefault());
+  fingerTaps(cv, n => { if (n === 2 && S.undo[S.undo.length - 1]?.ink === `${sid}/${cam}`) undo(); }, () => inkPad?.writing());
 }
+// 橡皮擦的快速用法：一手按住「橡皮擦」，筆就是橡皮擦，放開回到原本的工具（筆身雙點的訊號 Safari 不給網頁，所以用這個代替）
+let hold = null;
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest?.('[data-act=tool][data-v=erase],[data-act=inkTool][data-v=erase]');
+  if (b) { const k = b.dataset.act, was = k === 'tool' ? S.over?.tool || 'pen' : S.ink.tool; if (was !== 'erase') { hold = { id: e.pointerId, k, was, used: false }; act[k]({ v: 'erase', hold: true }); } } else if (hold && e.target.matches?.('canvas')) hold.used = true;
+}, true);
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, e => { if (hold?.id !== e.pointerId) return; const h = hold; hold = null; if (h.used || ev === 'pointercancel') { if (h.used) noClick = Date.now(); if (h.k !== 'tool' || S.over?.pad) act[h.k]({ v: h.was }); } else { noClick = Date.now(); } }, true);
+let noClick = 0; // 按下去時已經換好工具，放開後的那一次點擊不要再換回來
+document.addEventListener('click', e => { if (Date.now() - noClick < 400 && e.target.closest?.('[data-v=erase]')) { noClick = 0; e.stopPropagation(); } }, true);
 const inkLen = k => (k?.strokes || []).reduce((n, s) => s.pts.reduce((m, p, i) => (i ? m + Math.hypot(p[0] - s.pts[i - 1][0], p[1] - s.pts[i - 1][1]) : m + 1), n), 0);
 function inkSave(sid, cam) {
   if (!shotOf(sid)?.cams.some(c => c.name === cam)) return; // 這台機已經移除，不可以寫到別台
@@ -718,9 +792,8 @@ function inkSave(sid, cam) {
   if (c.ink && inkLen(c.ink) >= inkLen(inkTop)) inkTop = c.ink; // 橡皮擦會把一筆切成好幾段，所以比總長度，不比筆數
   if (pad.count()) c.ink = { ...c.ink, w: INK_W, h: pad.height(), strokes: pad.strokes() }; else { delete c.ink; if (inkTop) { toBin({ inkb: { shotId: sid, cam, ink: inkTop } }); inkTop = null; } } // 全部擦掉：最完整的那份留在回收區
   if (!diffSave(before)) return;
-  // 連著寫的幾筆（大約一個字）算同一步；擦掉、圈選各算一步
-  const last = S.undo[S.undo.length - 1], key = `${sid}/${cam}`;
-  if (!(S.ink.tool === 'pen' && last?.ink === key && now - inkAt < 800 && now - inkFrom < 2500)) { inkFrom = now; pushUndo({ label: '手寫備註', before, ink: key, cam }); }
+  const key = `${sid}/${cam}`;
+  pushUndo({ label: '手寫備註', before, ink: key, cam }); // 和 Goodnotes 一樣，一筆一筆退
   inkAt = now;
 }
 function closeOver() { S.over?.pad?.free(); if (S.over?.url) URL.revokeObjectURL(S.over.url); S.over = null; $('#over').innerHTML = ''; $('#view').inert = $('#sheet').inert = false; bars(); }
@@ -899,7 +972,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, fs = t.files ? [...t.files] : [];
-  if (t.dataset?.photo && fs.length) { addPhotos(fs, t.dataset.photo, t.dataset.take); t.value = ''; }
+  if (t.dataset?.photo && fs.length) { addPhotos(fs, t.dataset.photo, t.dataset.take, t.dataset.cam); t.value = ''; }
   if (t.id === 'restoreFile' && fs[0]) pickRestore(fs);
 });
 document.addEventListener('toggle', e => { if (e.target.dataset?.open) S.open[e.target.dataset.open] = e.target.open; }, true);
@@ -930,6 +1003,25 @@ const act = {
   demoShot() { act.open({ id: mineShots().find(s => s.photos.length > 3)?.id || mineShots()[0]?.id }); },
   demoDay() { const s = mineShots()[0]; if (s) act.openDir({ story: s.story, date: s.date }); else go('home'); },
   async demoReset(d, el) { if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = '再按一次：你改過的都會清掉'; return; } flush(); await queue; dead = true; await S.demo.reset(); location.reload(); },
+  mon(d) { if (S.over) closeOver(); openMon(d.id); },
+  async monGet() { const h = S.sheet; h.st = 'busy'; h.dl = true; renderSheet(); const err = await scan.get(); if (S.sheet !== h) return; h.dl = false; if (err) { h.st = 'need'; h.err = err; return renderSheet(); } openMon(h.id); },
+  monOn(d) { const r = S.sheet.rows[d.v]; r.on = !r.on; r.touched = true; renderSheet(); }, monAlt(d) { const r = S.sheet.rows[d.v]; r.v = r.alt[d.k]; r.on = r.touched = true; monMark(S.sheet); renderSheet(); }, monCam(d) { S.sheet.cam = d.v; monMark(S.sheet); renderSheet(); },
+  monPut(d) {
+    const h = S.sheet, s = shot(), l = h.rows.filter(r => r.on), cams = l.filter(r => r.f !== 'file' && !M.same(getVal({ l: 'cam', cam: h.cam, f: r.f }), r.v)), file = l.find(r => r.f === 'file');
+    if (!d.v) { const ask = cams.filter(r => [h.cam, ...monSync(h, r)].some(n => M.needScope(s, S.takes, n, r.f, r.v))).map(r => r.f); if (ask.length) { h.ask = ask; return renderSheet(); } } else if (twice()) return;
+    S.sheet = null; S.cam = h.cam;
+    commit(`照片的 ${l.length} 項放進 ${h.cam} 機`, s.id, () => { for (const r of cams) M.setCamFields(s, [h.cam, ...monSync(h, r)], r.f, r.v, h.ask?.includes(r.f) ? d.v : 'all', S.takes); if (file) roll()[h.cam] = { card: file.v.card, clip: file.v.clip, day: M.localDate() }; }); renderSheet();
+  },
+  // 貼上：在 Goodnotes 圈選後拷貝，這裡直接貼
+  async paste() {
+    const sid = S.shotId; try { const out = []; for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => /^image\//.test(x)); if (t) out.push(new File([await it.getType(t)], '貼上', { type: t })); } if (S.view !== 'shot' || S.shotId !== sid) return toast('已經換頁了，沒有貼上'); if (!out.length) return toast('剪貼簿裡沒有圖片。先在 Goodnotes 圈選、拷貝成圖片'); askPics(out); } catch (e) { toast(e?.name === 'NotAllowedError' ? '沒有貼上。再按一次，跳出「貼上」時點它' : '這台裝置不能直接貼圖，請用「＋」加照片'); }
+  },
+  picsOk(d) { const f = S.sheet.files; S.sheet = null; renderSheet(); addPhotos(f, d.v, null, d.cam); },
+  laterOpen() { S.open.cam = true; render(); document.querySelector('details[data-open=cam]')?.scrollIntoView({ block: 'nearest' }); },
+  unkAll() {
+    const inSheet = !!S.sheet, cam = S.sheet?.t?.cam || S.cam, s = shot(), ids = laterLeft(s.cams.find(c => c.name === cam)).map(f => f.id); if (!ids.length) return;
+    S.sheet = null; commit('機高、到主體、角度都沒量', s.id, () => { for (const id of ids) M.setCamFields(shot(), [cam], id, UNKNOWN, 'all', S.takes); }, { quiet: !!S.chain }); if (inSheet) after();
+  },
   tryHere() { S.installed = true; render(); },
   open(d) { S.shotId = d.id; S.dir = dirOf(shot()); S.dirAt = Date.now(); S.cam = shot().cams[0].name; S.view = 'day'; go('shot'); toLast(); },
   openDir(d) { S.dir = { story: d.story, date: d.date }; S.dirAt = Date.now(); go('day'); },
@@ -949,7 +1041,7 @@ const act = {
   viewShot(d) { S.set.viewShot = d.v; saveSet(); render(); },
   goShot(d) { if (!d.id) return; const cam = S.cam; act.open(d); if (shot().cams.some(c => c.name === cam)) { S.cam = cam; render(); toLast(); } },
   copyCg(d) { commit(`照抄 ${d.v} 機的 CG 內容`, S.shotId, () => { const from = camOf(shot(), d.v).info, to = camOf(shot(), S.cam).info; for (const k of CG_FIELDS) if (filled(from[k])) to[k] = clone(from[k]); }); },
-  inkTool(d) { S.ink.tool = d.v; inkPad?.tool(d.v); document.querySelectorAll('[data-act=inkTool]').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
+  inkTool(d) { if (d.v === 'erase' && S.ink.tool === 'erase' && !d.hold) d = { v: 'pen' }; S.ink.tool = d.v; inkPad?.tool(d.v); document.querySelectorAll('[data-act=inkTool]').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
   inkPen(d) { if (inkPad?.color(d.v)) return; S.ink.color = d.v; act.inkTool({ v: 'pen' }); document.querySelectorAll('[data-act=inkPen]').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
   inkRm() { inkPad?.removeSel(); }, inkBig() { openInk(camOf(shot(), S.cam)); }, inkMove(d) { const e = $('#over .stage'); e.scrollBy({ top: d.v * e.clientHeight * 0.7 }); },
   sortDo(d) { S.set[S.view === 'day' ? 'sortShot' : 'sortDir'] = d.v; S.sheet = null; saveSet(); render(); },
@@ -996,7 +1088,7 @@ const act = {
   num(d) { const h = S.sheet; if (!h.range) return finishField(d.v); if (h.i) { h.b = d.v; return finishField(fieldValue()); } h.a = d.v; h.i = 1; h.fresh = true; renderSheet(); },
   range(d) { const h = S.sheet; h.range = !!d.v; h.i = h.range && filled(h.a) ? 1 : 0; h.fresh = true; renderSheet(); },
   slot(d) { const h = S.sheet; h.i = h.type === 'field' ? Number(d.v) : d.v; h.fresh = true; renderSheet(); }, key(d) { if (d.v) press(d.v); },
-  scope(d) { const h = S.sheet; S.sheet = null; setField(h.t, h.f, h.value, d.v, h.sync); after(); },
+  scope(d) { if (twice()) return; const h = S.sheet; S.sheet = null; setField(h.t, h.f, h.value, d.v, h.sync); after(); },
   sync() { const h = S.sheet; h.other = $('#other')?.value ?? h.other; h.sync = h.sync.length ? [] : h.mates; h.touched = true; renderSheet(); },
   chip(d) { const f = shotField[d.f]; commit(`${f.short || f.label} ${d.v}`, S.shotId, () => { const F = camOf(shot(), S.cam).info; if (f.multi) { const c = F[d.f] || []; F[d.f] = c.includes(d.v) ? c.filter(x => x !== d.v) : [...c, d.v]; if (!F[d.f].length) delete F[d.f]; } else if (F[d.f] === d.v) delete F[d.f]; else F[d.f] = d.v; }, { quiet: true }); },
   quick(d) { commit(d.v, S.shotId, () => { const F = camOf(shot(), S.cam).info, c = words(F.remark); F.remark = (c.includes(d.v) ? c.filter(x => x !== d.v) : [...c, d.v]).join('、'); if (!F.remark) delete F.remark; }, { quiet: true }); },
@@ -1038,9 +1130,9 @@ const act = {
   phCam(d) { const id = S.over.id; commit(d.v ? `${d.v} 機的照片` : '共用的照片', S.shotId, () => { const p = shot().photos.find(x => x.id === id); if (d.v) p.cam = d.v; else delete p.cam; }, { quiet: true }); showPhoto(); },
   delPhoto() { const id = S.over.id; closeOver(); commit('已刪除照片', S.shotId, () => { shot().photos.find(p => p.id === id).deletedAt = Date.now(); }); },
   draw() { openDraw(S.over.id); }, sketch(d) { openDraw(null, d.k || 'note'); }, saveDraw,
-  tool(d) { S.over.pad.tool(d.v); document.querySelectorAll('.tl button').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
+  tool(d) { if (d.v === 'erase' && S.over.tool === 'erase' && !d.hold) d = { v: 'pen' }; S.over.tool = d.v; S.over.pad.tool(d.v); document.querySelectorAll('.tl button').forEach(x => x.classList.toggle('on', x.dataset.v === d.v)); },
   rmSel() { S.over.pad.removeSel(); },
-  pen(d, el) { if (S.over.pad.color(d.v)) return; act.tool({ v: 'pen' }); document.querySelectorAll('.pen').forEach(x => x.classList.toggle('on', x === el)); }, thick(d, el) { S.over.pad.size(el.classList.toggle('on') ? 2.6 : 1); }, penUndo() { S.over.pad.undo(); },
+  pen(d, el) { if (S.over.pad.color(d.v)) return; act.tool({ v: 'pen' }); document.querySelectorAll('.pen').forEach(x => x.classList.toggle('on', x === el)); }, thick(d, el) { S.over.pad.size(el.classList.toggle('on') ? 2.6 : 1); }, penUndo() { S.over.pad.undo(); }, penRedo() { S.over.pad.redo(); },
   mkBackup(d) { mkBackup(d.v, Number(d.lost || 0)); }, share, bkReset() { S.backup = null; render(); }, rsReset() { nextFile(false); }, into(d) { S.restore.into[d.p] = d.v; compareNow(); render(); },
   pickNew() { const r = S.restore; for (const d of r.cmp.differ) { const newer = lastEdit(d.shot, d.takes) > lastEdit(d.mine, d.mineTakes) && !(d.shot.deletedAt && !d.mine.deletedAt); r.pick[d.shot.id] = !newer ? '' : absorbed(d.mine, S.shots) ? '1' : freed(d.mine, d.shot).length ? 'm' : '1'; } /* 會把合好的拆開的，改成逐項比對 */ for (const d of r.cmp.docs.differ) r.pick[d.doc.id] = d.doc.updatedAt > d.mine.updatedAt ? '1' : ''; render(); }, pick(d) { S.restore.pick[d.id] = d.v; render(); }, doRestore,
   restoreShot(d) { commit('已救回鏡頭', d.id, () => { const s = shotOf(d.id); s.deletedAt = null; delete s.mergedInto; M.bumpRoll(roll(), projTakes()); }); warnDup(); },
@@ -1063,7 +1155,7 @@ const act = {
     const x = S.snaps.find(s => s.id === d.id);
     if (x.doc) try { await queue; const m = S.docs.find(y => y.id === x.doc.id); await DB.write({ kv: [{ ...x.doc, project: m.project }], snapshots: [{ id: M.uid(), at: Date.now(), doc: clone(m) }] }, { snapshots: [x.id] }); S.undo = []; await loadAll(); render(); return toast('換回來了'); } catch { return toast('沒有成功，資料沒有動'); }
     const cur = S.takes.filter(t => t.shotId === x.shot.id), n = { id: M.uid(), at: Date.now(), shot: clone(S.shots.find(s => s.id === x.shot.id)), takes: clone(cur) }; try { await queue; const p = n.shot.project, rolls = clone(S.rolls); x.shot = { ...x.shot, project: p }; const free = freed(n.shot, x.shot); M.bumpRoll(rolls.v[p] ||= {}, [...projTakes(p).filter(t => t.shotId !== x.shot.id), ...x.takes.filter(t => !t.deletedAt), ...S.takes.filter(t => !t.deletedAt && free.some(s => s.id === t.shotId))]); await DB.write({ shots: [x.shot, ...free], takes: x.takes, snapshots: [n], kv: [rolls] }, { snapshots: [x.id], takes: cur.filter(t => !x.takes.some(y => y.id === t.id)).map(t => t.id) }); S.undo = []; await loadAll(); render(); toast(free.length ? `換回來了，合進去的 ${free.length} 張也放回清單` : '換回來了'); } catch { toast('沒有成功，資料沒有動'); } },
-  cancel() { const h = S.sheet; if (h?.pend) setTimeout(() => toast('這一條還沒有記'), 0); if (h?.type === 'take') flush(); if (S.chain) S.chain = null; S.sheet = h?.ask ? { ...h, ask: 0 } : h?.back || null; render(); },
+  cancel() { const h = S.sheet; if (h?.type === 'mon' && h.st === 'busy' && !h.dl) scan.stop(); if (h?.pend) setTimeout(() => toast('這一條還沒有記'), 0); if (h?.type === 'take') flush(); if (S.chain) S.chain = null; S.sheet = h?.ask ? { ...h, ask: 0 } : h?.back || null; render(); },
   // 點旁邊的空白：已經打的不會不見
   close() { const h = S.sheet; if (h.type === 'field') { const v = fieldValue(), c = getVal(h.t); if (JSON.stringify(v || '') !== JSON.stringify(c || '') && filled(v)) { S.chain = null; return finishField(v); } } if (h.type === 'file' && !h.pend && !h.ask && !h.fresh && filled(h.clip) && filled(h.card)) return fileOk(); act.cancel(); },
   mkXls(d) { mkXls(d.v); }, xlsReset() { S.xls = null; render(); },
@@ -1093,12 +1185,19 @@ document.addEventListener('click', e => {
 
 /* ---------- 頁面縮放 ---------- */
 // 放大後版面會重排，不會跑出畫面外。寬度用縮放後的來算，所以斷點用 class，不用 media query。
+// iPadOS 26 分割畫面或縮成視窗時，系統的三個點會蓋在網頁左上角，也沒有告訴網頁位置。所以判斷沒有佔滿螢幕，就把第一列往右讓
+function inWindow() {
+  if (!(S.demo || navigator.standalone) || !/iPad/.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return false;
+  const a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height), w = innerWidth, h = innerHeight;
+  return !((Math.abs(w - a) < 3 && h > b * .85) || (Math.abs(w - b) < 3 && h > a * .8));
+}
 function applyZoom() {
   const z = S.set.zoom || 1, el = document.documentElement, w = innerWidth / z;
   el.style.setProperty('--z', z);
+  el.classList.toggle('win', inWindow());
   for (const [c, on] of [['w900', w <= 900], ['w680', w <= 680], ['w700', w <= 700], ['h760', innerHeight / z <= 760], ['h560', innerHeight / z <= 560], ['h460', innerHeight / z <= 460]]) el.classList.toggle(c, on);
 }
-function setZoom(v) { const z = Math.min(1.6, Math.max(0.7, Math.round(v * 20) / 20)); if (z === (S.set.zoom || 1)) return; S.set.zoom = z; applyZoom(); toast(`${Math.round(z * 100)}%`); }
+function setZoom(v) { const z = Math.min(1.6, Math.max(0.5, Math.round(v * 20) / 20)); if (z === (S.set.zoom || 1)) return; S.set.zoom = z; applyZoom(); toast(`${Math.round(z * 100)}%`); }
 let pinch = null;
 const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 document.addEventListener('touchstart', e => { pinch = null; if (e.touches.length === 2 && !S.over && !inkPad?.busy() && ![...e.touches].some(t => t.touchType === 'stylus')) pinch = { d: gap(e.touches), z: S.set.zoom || 1 }; }, { passive: true });

@@ -1,7 +1,7 @@
 // 示範版（網址加 ?demo）：給還沒用過的人看。內容和圖全部是編的，資料庫和正式版分開，不會碰到正式資料。
 import * as M from './model.js';
 import * as DB from './db.js';
-import { fromCanvas, inkCanvas } from './images.js';
+import { fromCanvas, inkCanvas, picUrl } from './images.js';
 import { stampList, makeStamp } from './stamps.js';
 
 export const NAME = 'vfx-log-demo', PROJECT = '示範專案';
@@ -38,11 +38,11 @@ function board(txt) { // 分鏡：鉛筆線
   const [cv, c] = sheet(1000, 640, '#f4f1e8'); c.strokeStyle = c.fillStyle = '#33312d'; c.lineWidth = 5; c.strokeRect(50, 50, 900, 480); c.beginPath(); c.moveTo(50, 400); c.lineTo(950, 330); c.moveTo(560, 365); c.lineTo(620, 170); c.lineTo(840, 150); c.lineTo(880, 338); c.stroke();
   person(c, 330, 490, 250, .1); c.strokeStyle = '#c0392b'; c.lineWidth = 7; c.beginPath(); c.moveTo(430, 300); c.lineTo(540, 285); c.moveTo(510, 262); c.lineTo(542, 285); c.lineTo(514, 312); c.stroke(); c.fillStyle = '#33312d'; c.font = '34px sans-serif'; c.fillText(txt, 54, 592); return cv;
 }
-function plan() { // 平面圖：用圖章擺的，點進去可以直接改
+function plan(bare = false) { // 平面圖：用圖章擺的，點進去可以直接改
   const W = 2048, H = 1536, [a, b, blue] = [0, 1, 5].map(i => stampList(['A', 'B'])[i]), actor = stampList([])[0], light = stampList([])[1], line = (...pts) => ({ color: '#2c3e50', w: 9, pts: pts.flatMap((p, k) => (k ? Array.from({ length: 12 }, (_, n) => [pts[k - 1][0] + (p[0] - pts[k - 1][0]) * (n + 1) / 12, pts[k - 1][1] + (p[1] - pts[k - 1][1]) * (n + 1) / 12]) : [p])) });
   const l = [line([120, 330], [1930, 330]), line([120, 410], [1930, 410]), ...[[[150, 150], [172, 172]], [[138, 195], [160, 217]], [[142, 285], [172, 240]], [[192, 165], [292, 165]], [[268, 165], [268, 278], [246, 270]], [[206, 196], [206, 242], [240, 242], [240, 196], [206, 196]]].map(p => line(...p))], put = (d, p, q) => l.push(makeStamp(d, W, l, p, q));
   put(blue, [1060, 520], [1640, 520]); put(actor, [1000, 800], [1300, 760]); put(actor, [1210, 720], [1500, 690]); put(a, [640, 1230], [1000, 800]); put(b, [1560, 1180], [1210, 720]); put(light, [430, 700], [1000, 800]);
-  const ink = { w: W, h: H, strokes: l }; return Object.assign(inkCanvas(ink), { strokes: l });
+  const ink = { w: W, h: H, strokes: bare ? l.filter(s => !['cam', 'actor'].includes(s.stamp)) : l }; return Object.assign(inkCanvas(ink), { strokes: ink.strokes });
 }
 
 /* ---------- 內容 ---------- */
@@ -74,9 +74,10 @@ export async function fill() {
   log(await add({ ...chase, shotNo: '4' }, [['A', { ...wide, aperture: '2.8' }, { fxType: ['CG'], fxWhat: '加河面水花', remark: '第二條最順' }]], [], '阿哲'), [['NG'], ['OK']], r2);
   await add({ ...chase, shotNo: '5' }, [['A', { ...night }, { fxType: ['鋼絲'], fxWhat: '跳下河堤，修掉鋼絲', io: '外', dn: '夜' }]], [['board', board('S12-5　跳下河堤')]]);
   const id = M.uid(), doc = { k: `doc:${id}`, id, type: 'doc', project: PROJECT, story: chase.story, date: day, title: '開拍前討論', text: '背景用對岸實拍的素材來換。\n每次換鏡位都補一條空景和灰球。', by: '小安', createdAt: now, updatedAt: now, deletedAt: null };
+  const sid = M.uid(), pl = plan(true), kit = { k: `kit:${sid}`, id: sid, type: 'scene', project: PROJECT, by: '小安', at: now, updatedAt: now, deletedAt: null, ep: '7', scene: '12', story: chase.story, name: '河堤', w: pl.width, h: pl.height, strokes: pl.strokes, thumb: picUrl(pl, pl.width, pl.height, 420) };
   const set = { k: 'settings', project: PROJECT, projects: [PROJECT], recorder: '小安', recorders: ['小安', '阿哲'], device: M.uid(), theme: 'dark', zoom: 1, sortDir: 'new', sortShot: 'new', viewShot: 'grid', recents: {}, lastActive: now };
   // 示範時不要一直提醒備份
-  await DB.write({ ...out, kv: [set, { k: 'rolls', v: { [PROJECT]: roll } }, { k: 'projs', v: { [PROJECT]: cfg } }, doc, { k: 'backed', at: now, v: Object.fromEntries([...out.shots.map(s => [s.id, now + 1]), [id, now + 1], [`proj:${PROJECT}`, now + 1]]) }] });
+  await DB.write({ ...out, kv: [set, { k: 'rolls', v: { [PROJECT]: roll } }, { k: 'projs', v: { [PROJECT]: cfg } }, doc, kit, { k: 'backed', at: now, v: Object.fromEntries([...out.shots.map(s => [s.id, now + 1]), [id, now + 1], [sid, now + 1], [`proj:${PROJECT}`, now + 1]]) }] });
 }
 export async function reset() { const del = {}; for (const s of ['shots', 'takes', 'photos', 'snapshots', 'kv']) del[s] = await DB.keys(s); await DB.write({}, del); await fill(); }
 
@@ -87,7 +88,7 @@ export const vDemo = () => `<section class="setup demo"><h1>特效場記<small>�
 <button class="btn big" data-act="demoDay">自己記一顆鏡頭</button>
 <button class="btn big" data-act="go" data-v="merge">合併兩個人的紀錄、匯出 Excel</button>
 <h2>這次新增，想請你試試看</h2>
-<ul><li><b>平面圖圖章</b>按照片列的「畫平面圖」，攝影機、演員、燈、綠幕點一下就放好，拖一下轉方向</li><li><b>兩台機各有一格畫面</b>加了 B 機，就會有「A 機畫面」「B 機畫面」</li><li><b>手寫比較平順</b>小字不會抖</li><li><b>和 Goodnotes 一樣的手勢</b>畫布上兩指點兩下是退一步，大畫布三指點兩下是重做</li><li><b>橡皮擦</b>一手按住「橡皮擦」，筆就是橡皮擦，放開回到筆</li><li><b>從別的 App 拿圖</b>分割畫面時把圖拖進來，或拷貝後按「貼上圖片」</li><li><b>頁面縮放</b>最小可以到 50%</li></ul>
+<ul><li><b>場景圖可以重複用</b>場地畫好存起來，下一顆鏡頭按「畫平面圖」直接拿來用。進「河堤追逐」的 S12-5 試試看</li><li><b>圖章可以自己加</b>灰布、機子代號都可以自己取名字、選顏色</li><li><b>平面圖可以貼圖</b>把場地圖貼進來當底圖，再放圖章</li><li><b>畫完停一下</b>筆不要放開，手畫的線會變成整齊的直線、曲線、圓或方框</li><li><b>兩台機各有一格畫面</b>加了 B 機，就會有「A 機畫面」「B 機畫面」</li><li><b>手寫比較平順</b>小字不會抖</li><li><b>和 Goodnotes 一樣的手勢</b>畫布上兩指點兩下是退一步，大畫布三指點兩下是重做</li><li><b>橡皮擦</b>一手按住「橡皮擦」，筆就是橡皮擦，放開回到筆</li><li><b>從別的 App 拿圖</b>分割畫面時把圖拖進來，或拷貝後按「貼上圖片」</li><li><b>頁面縮放</b>最小可以到 50%</li></ul>
 <h2>目前做到哪裡</h2>
 <ul><li><b>現場記錄</b>可以用了</li><li><b>合併、匯出 Excel</b>可以用了，還在收意見</li><li><b>讀手寫場記表</b>開發中，示範版沒有開放</li></ul>
 <p class="mute">正式版是給 iPad 用的，可以不連網路。示範版要連網路。</p>

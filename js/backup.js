@@ -15,7 +15,7 @@ export function backupName(project, who, scope, d = new Date()) {
 }
 
 // loadPhoto(id) → { id, type, buf }。少了照片先停下來告訴人；人說照樣匯出，才把缺的寫進 lost。
-export async function makeBackup({ shots, takes, docs = [], projects = {}, meta, loadPhoto, allowLost = false, onProgress = () => {} }) {
+export async function makeBackup({ shots, takes, docs = [], projects = {}, kit = [], meta, loadPhoto, allowLost = false, onProgress = () => {} }) {
   const kind = Object.fromEntries(PHOTO_KINDS.map(k => [k.id, k.label]));
   const files = [], photos = [], lost = [], lostIds = [];
   const refs = shots.flatMap(s => s.photos.map(p => ({ s, p })));
@@ -30,7 +30,7 @@ export async function makeBackup({ shots, takes, docs = [], projects = {}, meta,
     photos.push({ id: p.id, file: name, type: rec.type, w: rec.w, h: rec.h, bytes: data.length, crc: crc32(data), ...(rec.strokes ? { strokes: rec.strokes, base: rec.base || null } : {}) }); // 筆畫一起帶走，還原後還能擦、能圈選
   }
   if (lost.length && !allowLost) throw Object.assign(new Error(`有 ${lost.length} 張照片讀不到：${lost.slice(0, 3).join('、')}。備份還沒有產生。`), { lost: lost.length });
-  const doc = { format: FORMAT, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(), ...meta, counts: { shots: shots.length, takes: takes.length, photos: photos.length, docs: docs.length }, lost: lostIds, projects, shots, takes, docs, photos };
+  const doc = { format: FORMAT, schema: SCHEMA_VERSION, exportedAt: new Date().toISOString(), ...meta, counts: { shots: shots.length, takes: takes.length, photos: photos.length, docs: docs.length, kit: kit.length }, lost: lostIds, projects, shots, takes, docs, kit, photos };
   files.unshift({ name: 'data.json', data: enc.encode(JSON.stringify(doc, null, 1)) });
   return new Blob(zipParts(files), { type: 'application/zip' });
 }
@@ -46,10 +46,10 @@ export async function readBackup(blob, onProgress = () => {}) {
   if (doc.format !== FORMAT) throw new Error('這不是場記備份檔。');
   if (doc.schema > SCHEMA_VERSION) throw new Error('這份備份是新版工具做的，請先更新這台 iPad 上的工具。');
   const c = doc.counts;
-  doc.docs ||= []; doc.projects ||= {}; // 第 1 版備份沒有這兩項
+  doc.kit ||= []; doc.docs ||= []; doc.projects ||= {}; // 第 1 版備份沒有這兩項
   doc.shots?.forEach(upShot); doc.docs.forEach(upDoc);
   for (const k of Object.keys(doc.projects)) doc.projects[k] = fixCfg(doc.projects[k]);
-  if (!c || (c.docs || 0) !== doc.docs.length || c.shots !== doc.shots.length || c.takes !== doc.takes.length || c.photos !== doc.photos.length) throw new Error('筆數對不起來，備份不完整。');
+  if (!c || (c.kit || 0) !== doc.kit.length || (c.docs || 0) !== doc.docs.length || c.shots !== doc.shots.length || c.takes !== doc.takes.length || c.photos !== doc.photos.length) throw new Error('筆數對不起來，備份不完整。');
   const photos = [];
   for (const p of doc.photos) {
     const d = await z.get(root + p.file);
